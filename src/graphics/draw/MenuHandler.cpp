@@ -41,6 +41,7 @@
 #include "graphics/draw/UIRenderer.h"
 #include "input/RotaryEncoderInterruptImpl1.h"
 #include "input/UpDownInterruptImpl1.h"
+#include "input/cardKbI2cImpl.h"
 #include "main.h"
 #include "mesh/Default.h"
 #if HAS_LORA_FEM
@@ -56,6 +57,7 @@
 #include "modules/ExternalNotificationModule.h"
 #include "modules/GeofenceModule.h"
 #include "modules/KeyVerificationModule.h"
+#include "modules/NodeInfoModule.h"
 #if HAS_TELEMETRY && HAS_SENSOR && !MESHTASTIC_EXCLUDE_ENVIRONMENTAL_SENSOR
 #include "modules/Telemetry/EnvironmentTelemetry.h"
 #endif
@@ -1306,9 +1308,25 @@ void menuHandler::messageViewModeMenu()
     screen->showOverlayBanner(bannerOptions);
 }
 
+// A channel can carry an announce only if it is configured and not disabled.
+static bool isSendableChannel(ChannelIndex ch)
+{
+    const meshtastic_Channel &c = channels.getByIndex(ch);
+    return c.has_settings && c.role != meshtastic_Channel_Role_DISABLED;
+}
+
+static int countSendableChannels()
+{
+    int count = 0;
+    for (ChannelIndex ch = 0; ch < channels.getNumChannels(); ++ch)
+        if (isSendableChannel(ch))
+            ++count;
+    return count;
+}
+
 void menuHandler::homeBaseMenu()
 {
-    enum optionsNumbers { Back, Mute, Backlight, Position, Preset, Freetext, Sleep, enumEnd };
+    enum optionsNumbers { Back, Mute, Backlight, Position, NodeInfoChannel, Preset, Freetext, Sleep, enumEnd };
 
     static const char *optionsArray[enumEnd] = {"Back"};
     static int optionsEnumArray[enumEnd] = {Back};
@@ -1336,6 +1354,10 @@ void menuHandler::homeBaseMenu()
         optionsArray[options] = "Send Node Info";
     }
     optionsEnumArray[options++] = Position;
+    if (nodeInfoModule && countSendableChannels() > 1) {
+        optionsArray[options] = "Node Info on Ch";
+        optionsEnumArray[options++] = NodeInfoChannel;
+    }
 
     BannerOverlayOptions bannerOptions;
     bannerOptions.message = "Home Action";
@@ -1360,16 +1382,62 @@ void menuHandler::homeBaseMenu()
             screen->setOn(false);
         } else if (selected == Position) {
             service->refreshLocalMeshNode();
-            if (service->trySendPosition(NODENUM_BROADCAST, true)) {
-                IF_SCREEN(screen->showSimpleBanner("Position\nSent", 3000));
-            } else {
-                IF_SCREEN(screen->showSimpleBanner("Node Info\nSent", 3000));
-            }
+            const MeshService::PingResult sent = service->trySendPosition(NODENUM_BROADCAST, true);
+            IF_SCREEN(screen->showSimpleBanner(MeshService::pingResultBanner(sent), 3000));
+        } else if (selected == NodeInfoChannel) {
+            menuHandler::menuQueue = menuHandler::NodeInfoChannelMenu;
+            screen->runNow();
         } else if (selected == Preset) {
             cannedMessageModule->LaunchWithDestination(NODENUM_BROADCAST);
         } else if (selected == Freetext) {
             cannedMessageModule->LaunchFreetextWithDestination(NODENUM_BROADCAST);
         }
+    };
+    screen->showOverlayBanner(bannerOptions);
+}
+
+// Broadcasts our NodeInfo on a channel the user picks, instead of the primary that "Send Node Info" uses.
+void menuHandler::nodeInfoChannelMenu()
+{
+    static constexpr int kBack = -1;
+    static constexpr int kChannelBase = 100; // option id = kChannelBase + channel index
+    static char labels[MAX_NUM_CHANNELS][24];
+    static const char *optionsArray[MAX_NUM_CHANNELS + 1] = {"Back"};
+    static int optionsEnumArray[MAX_NUM_CHANNELS + 1] = {kBack};
+    int options = 1;
+    int initialSelected = 0;
+
+    for (ChannelIndex ch = 0; ch < channels.getNumChannels() && ch < MAX_NUM_CHANNELS; ++ch) {
+        if (!isSendableChannel(ch))
+            continue;
+        if (ch == channels.getPrimaryIndex() || initialSelected == 0)
+            initialSelected = options;
+        snprintf(labels[options - 1], sizeof(labels[0]), "#%s", channels.getName(ch));
+        optionsArray[options] = labels[options - 1];
+        optionsEnumArray[options++] = kChannelBase + ch;
+    }
+
+    BannerOverlayOptions bannerOptions;
+    bannerOptions.message = "Send Node Info";
+    bannerOptions.optionsArrayPtr = optionsArray;
+    bannerOptions.optionsEnumPtr = optionsEnumArray;
+    bannerOptions.optionsCount = options;
+    bannerOptions.InitialSelected = initialSelected;
+    bannerOptions.bannerCallback = [](int selected) -> void {
+        if (selected < kChannelBase)
+            return;
+        const ChannelIndex ch = static_cast<ChannelIndex>(selected - kChannelBase);
+        if (!nodeInfoModule || !isSendableChannel(ch))
+            return;
+        service->refreshLocalMeshNode();
+        // shorterTimeout: a user-initiated send is held off for 60s rather than the 30 min periodic floor.
+        const bool sent = nodeInfoModule->sendOurNodeInfo(NODENUM_BROADCAST, true, ch, true);
+        static char msg[48];
+        if (sent)
+            snprintf(msg, sizeof(msg), "Node Info Sent\n#%s", channels.getName(ch));
+        else
+            snprintf(msg, sizeof(msg), "Node Info\nNot Sent");
+        IF_SCREEN(screen->showSimpleBanner(msg, 3000));
     };
     screen->showOverlayBanner(bannerOptions);
 }
@@ -1487,7 +1555,7 @@ void menuHandler::systemBaseMenu()
     bannerOptions.optionsEnumPtr = optionsEnumArray;
     bannerOptions.bannerCallback = [](int selected) -> void {
         if (selected == Notifications) {
-            menuHandler::menuQueue = menuHandler::BuzzerModeMenuPicker;
+            menuHandler::menuQueue = menuHandler::NotificationsMenu;
             screen->runNow();
         } else if (selected == ScreenOptions) {
             menuHandler::menuQueue = menuHandler::ScreenOptionsMenu;
@@ -2494,6 +2562,110 @@ void menuHandler::bluetoothToggleMenu()
     screen->showOverlayBanner(bannerOptions);
 }
 
+static bool hasVibrationMotor()
+{
+#if defined(PIN_VIBRATION) || defined(HAS_DRV2605) || defined(UNPHONE)
+    return true;
+#else
+    return moduleConfig.external_notification.output_vibra != 0;
+#endif
+}
+
+void menuHandler::notificationsMenu()
+{
+    enum optionsNumbers { Back, Sounds, Vibration, enumEnd };
+    static const char *optionsArray[enumEnd] = {"Back"};
+    static int optionsEnumArray[enumEnd] = {Back};
+    int options = 1;
+
+    optionsArray[options] = "Sounds";
+    optionsEnumArray[options++] = Sounds;
+
+    if (hasVibrationMotor()) {
+        optionsArray[options] = "Vibration";
+        optionsEnumArray[options++] = Vibration;
+    }
+
+    BannerOverlayOptions bannerOptions;
+    bannerOptions.message = "Notifications";
+    bannerOptions.optionsArrayPtr = optionsArray;
+    bannerOptions.optionsEnumPtr = optionsEnumArray;
+    bannerOptions.optionsCount = options;
+    bannerOptions.bannerCallback = [](int selected) -> void {
+        if (selected == Sounds) {
+            menuQueue = BuzzerModeMenuPicker;
+            screen->runNow();
+        } else if (selected == Vibration) {
+            menuQueue = VibrationMenu;
+            screen->runNow();
+        } else if (selected == Back) {
+            menuQueue = SystemBaseMenu;
+            screen->runNow();
+        }
+    };
+    screen->showOverlayBanner(bannerOptions);
+}
+
+void menuHandler::vibrationMenu()
+{
+    enum optionsNumbers { Back, AlertMessage, AlertBell, enumEnd };
+    static const char *optionsArray[enumEnd] = {"Back"};
+    static int optionsEnumArray[enumEnd] = {Back};
+    const auto &extNotify = moduleConfig.external_notification;
+    int options = 1;
+
+    optionsArray[options] = extNotify.alert_message_vibra ? "Message: On" : "Message: Off";
+    optionsEnumArray[options++] = AlertMessage;
+
+    optionsArray[options] = extNotify.alert_bell_vibra ? "Bell: On" : "Bell: Off";
+    optionsEnumArray[options++] = AlertBell;
+
+    BannerOverlayOptions bannerOptions;
+    bannerOptions.message = "Vibration";
+    bannerOptions.optionsArrayPtr = optionsArray;
+    bannerOptions.optionsEnumPtr = optionsEnumArray;
+    bannerOptions.optionsCount = options;
+    bannerOptions.bannerCallback = [](int selected) -> void {
+        if (selected == Back) {
+            menuQueue = NotificationsMenu;
+            screen->runNow();
+            return;
+        }
+        auto &extNotify = moduleConfig.external_notification;
+        if (selected == AlertMessage)
+            extNotify.alert_message_vibra = !extNotify.alert_message_vibra;
+        else if (selected == AlertBell)
+            extNotify.alert_bell_vibra = !extNotify.alert_bell_vibra;
+        else
+            return;
+
+        const bool vibraOn = extNotify.alert_message_vibra || extNotify.alert_bell_vibra;
+        if (!vibraOn && externalNotificationModule && externalNotificationModule->getExternal(1))
+            externalNotificationModule->setExternalState(1, false);
+
+        bool needsReboot = false;
+        if (vibraOn && !extNotify.enabled) {
+            extNotify.enabled = true;
+            needsReboot = true;
+        }
+#ifdef PIN_VIBRATION
+        if (vibraOn && !extNotify.output_vibra) {
+            extNotify.output_vibra = PIN_VIBRATION;
+            needsReboot = true;
+        }
+#endif
+        service->reloadConfig(SEGMENT_MODULECONFIG);
+        if (needsReboot) {
+            rebootAtMsec = Time::timerEndsAtMillis(DEFAULT_REBOOT_SECONDS * 1000);
+            return;
+        }
+        menuQueue = VibrationMenu; // reopen so the new state is shown
+        screen->runNow();
+    };
+    bannerOptions.InitialSelected = 0;
+    screen->showOverlayBanner(bannerOptions);
+}
+
 void menuHandler::BuzzerModeMenu()
 {
     static const char *optionsArray[] = {"All Enabled", "All Disabled", "Notifications", "System Only", "DMs Only"};
@@ -3266,9 +3438,19 @@ void menuHandler::screenOptionsMenu()
     // per-panel test (and the T-Deck's opt-in) in one place rather than here.
     const bool hasSupportBrightness = BASEUI_HAS_BRIGHTNESS_CONTROL;
 
-    enum optionsNumbers { Back, Brightness, FrameToggles, DisplayUnits, MessageBubbles, Theme, CalibrateTouch, PanelVcom };
-    static const char *optionsArray[8] = {"Back"};
-    static int optionsEnumArray[8] = {Back};
+    enum optionsNumbers {
+        Back,
+        Brightness,
+        FrameToggles,
+        DisplayUnits,
+        MessageBubbles,
+        Theme,
+        CalibrateTouch,
+        PanelVcom,
+        KeyboardLight
+    };
+    static const char *optionsArray[9] = {"Back"};
+    static int optionsEnumArray[9] = {Back};
     int options = 1;
 
     // Only show brightness for B&W displays
@@ -3303,6 +3485,10 @@ void menuHandler::screenOptionsMenu()
     optionsArray[options] = "Panel VCOM";
     optionsEnumArray[options++] = PanelVcom;
 #endif
+    if (cardKbI2cImpl && cardKbI2cImpl->hasKeyboardLight()) {
+        optionsArray[options] = "Keyboard Light";
+        optionsEnumArray[options++] = KeyboardLight;
+    }
 
     BannerOverlayOptions bannerOptions;
     bannerOptions.message = "Display Options";
@@ -3332,6 +3518,9 @@ void menuHandler::screenOptionsMenu()
 #endif
         } else if (selected == PanelVcom) {
             menuHandler::menuQueue = menuHandler::PanelVcomMenu;
+            screen->runNow();
+        } else if (selected == KeyboardLight) {
+            menuHandler::menuQueue = menuHandler::KeyboardBacklightMenu;
             screen->runNow();
         } else {
             menuQueue = SystemBaseMenu;
@@ -3396,6 +3585,44 @@ void menuHandler::runTouchCalibration()
     screen->showSimpleBanner(done ? "Touch Calibration\nSaved" : "Touch Calibration\nCancelled", 3000);
 }
 #endif
+
+void menuHandler::keyboardBacklightMenu()
+{
+    enum optionsNumbers { Back, Off, On, WhileTyping };
+    static const char *optionsArray[] = {"Back", "Off", "On", "While Typing"};
+    static int optionsEnumArray[] = {Back, Off, On, WhileTyping};
+
+    BannerOverlayOptions bannerOptions;
+    bannerOptions.message = "Keyboard Light";
+    bannerOptions.optionsArrayPtr = optionsArray;
+    bannerOptions.optionsCount = 4;
+    bannerOptions.optionsEnumPtr = optionsEnumArray;
+    switch (uiconfig.keyboard_backlight) {
+    case meshtastic_DeviceUIConfig_KeyboardBacklightMode_ON:
+        bannerOptions.InitialSelected = On;
+        break;
+    case meshtastic_DeviceUIConfig_KeyboardBacklightMode_WHILE_TYPING:
+        bannerOptions.InitialSelected = WhileTyping;
+        break;
+    default:
+        bannerOptions.InitialSelected = Off;
+        break;
+    }
+    bannerOptions.bannerCallback = [](int selected) -> void {
+        if (selected == Back) {
+            menuQueue = ScreenOptionsMenu;
+            screen->runNow();
+            return;
+        }
+        uiconfig.keyboard_backlight = (selected == On)            ? meshtastic_DeviceUIConfig_KeyboardBacklightMode_ON
+                                      : (selected == WhileTyping) ? meshtastic_DeviceUIConfig_KeyboardBacklightMode_WHILE_TYPING
+                                                                  : meshtastic_DeviceUIConfig_KeyboardBacklightMode_OFF;
+        saveUIConfig();
+        if (cardKbI2cImpl) // apply now rather than at the keyboard's next poll
+            cardKbI2cImpl->setIntervalFromNow(0);
+    };
+    screen->showOverlayBanner(bannerOptions);
+}
 
 void menuHandler::powerMenu()
 {
@@ -3888,6 +4115,12 @@ void menuHandler::handleMenuSwitch(OLEDDisplay *display)
     case BuzzerModeMenuPicker:
         BuzzerModeMenu();
         break;
+    case NotificationsMenu:
+        notificationsMenu();
+        break;
+    case VibrationMenu:
+        vibrationMenu();
+        break;
     case MuiPicker:
         switchToMUIMenu();
         break;
@@ -4060,6 +4293,9 @@ void menuHandler::handleMenuSwitch(OLEDDisplay *display)
         waypointExpiryMenu();
         break;
 #endif
+    case KeyboardBacklightMenu:
+        keyboardBacklightMenu();
+        break;
     case HamModeConfirm:
         hamModeConfirmMenu();
         break;
@@ -4177,6 +4413,9 @@ void menuHandler::handleMenuSwitch(OLEDDisplay *display)
         navSearchResultsMenu();
         break;
 #endif
+    case NodeInfoChannelMenu:
+        nodeInfoChannelMenu();
+        break;
 #if HAS_LORA_FEM
     case LoraFemLnaToggleMenu:
         LoRaFEMLNAToggleMenu();

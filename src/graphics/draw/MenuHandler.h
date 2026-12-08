@@ -31,6 +31,8 @@ class menuHandler
         CompassPointNorthMenu,
         ResetNodeDbMenu,
         BuzzerModeMenuPicker,
+        NotificationsMenu,
+        VibrationMenu,
         MuiPicker,
         BrightnessPicker,
         RebootMenu,
@@ -71,8 +73,10 @@ class menuHandler
         TouchCalibrationMenu,
         RunTouchCalibration,
 #endif
+        KeyboardBacklightMenu,
         HamModeConfirm,
         LicensedToNormalConfirm,
+        NodeInfoChannelMenu,
 #if HAS_LORA_FEM
         LoraFemLnaToggleMenu,
 #endif
@@ -154,6 +158,7 @@ class menuHandler
     static void replyMenu();
     static void deleteMessagesMenu();
     static void homeBaseMenu();
+    static void nodeInfoChannelMenu();
     static void textMessageBaseMenu();
     static void systemBaseMenu();
     static void favoriteBaseMenu();
@@ -165,6 +170,8 @@ class menuHandler
     static void GPSUpdateIntervalMenu();
     static void GPSPositionBroadcastMenu();
     static void BuzzerModeMenu();
+    static void notificationsMenu();
+    static void vibrationMenu();
     static void switchToMUIMenu();
     static void nodeListMenu();
     static void radarBearingsMenu();
@@ -207,6 +214,7 @@ class menuHandler
     static void touchCalibrationMenu();
     static void runTouchCalibration();
 #endif
+    static void keyboardBacklightMenu();
     static void textMessageMenu();
     static void messageOrderMenu();
     static void hamModeConfirmMenu();

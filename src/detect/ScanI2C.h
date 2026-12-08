@@ -120,6 +120,8 @@ class ScanI2C
         QWIIC_BUZZER,
         BMM350,
         LSM6DSOX,
+        CW2217,
+        SGP40,
     } DeviceType;
 
     // typedef uint8_t DeviceAddress;
