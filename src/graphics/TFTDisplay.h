@@ -125,6 +125,9 @@ class TFTDisplay : public OLEDDisplay
     // Blit a full-colour image (native-endian RGB565, w*h pixels). Later regions don't recolour it. With
     // zeroIsTransparent, 0x0000 pixels are skipped and whatever is underneath shows through.
     void drawRGB565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *pixels, bool zeroIsTransparent = false);
+    // As drawRGB565(), from runs of one colour (see RGB565Runs.h); no run may cross the end of a row.
+    void drawRGB565Runs(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *colors, const uint8_t *lengths,
+                        size_t runCount, bool zeroIsTransparent = false);
     // Fill a rect with one native-endian RGB565 colour as background: unlit, and not recoloured by regions.
     void fillRect565(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color);
     // As fillRect565(), but mixed into what is already there rather than replacing it. alpha is how far

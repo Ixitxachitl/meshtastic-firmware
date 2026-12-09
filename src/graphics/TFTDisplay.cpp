@@ -2536,6 +2536,53 @@ void TFTDisplay::drawRGB565(int16_t x, int16_t y, int16_t w, int16_t h, const ui
     }
 }
 
+void TFTDisplay::drawRGB565Runs(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *colors, const uint8_t *lengths,
+                                size_t runCount, bool zeroIsTransparent)
+{
+    flushPendingColumns();
+    if (!rgbPixels || !colors || !lengths)
+        return;
+    UI_PERF_SCOPE(imageUs);
+    UI_PERF_COUNT(imagePx, (int32_t)w * h);
+    if (w <= 0 || h <= 0)
+        return;
+    nativeClean = false;
+    const int32_t c0 = x < 0 ? -x : 0;
+    const int32_t c1 = ((int32_t)x + w) > displayWidth ? (int32_t)displayWidth - x : w;
+    const int32_t r0 = y < 0 ? -y : 0;
+    const int32_t r1 = ((int32_t)y + h) > displayHeight ? (int32_t)displayHeight - y : h;
+    if (c0 >= c1 || r0 >= r1)
+        return;
+    markNativeRowsDirty((int32_t)y + r0, (int32_t)y + r1);
+    int32_t r = 0;
+    int32_t col = 0;
+    for (size_t i = 0; i < runCount && r < r1; i++) {
+        const uint16_t color = colors[i];
+        const int32_t start = col;
+        col += lengths[i];
+        // Same writes as drawRGB565(), clipped to the visible part of the run
+        const int32_t a = start < c0 ? c0 : start;
+        const int32_t b = col > c1 ? c1 : col;
+        if (r >= r0 && a < b && !(zeroIsTransparent && color == 0)) {
+            const int32_t py = (int32_t)y + r;
+            uint16_t *const dst = rgbPixels + (size_t)py * displayWidth + x + a;
+            uint8_t *const litRow = buffer + (size_t)(py >> 3) * displayWidth + x + a;
+            uint8_t *const expRow = explicitBits + (size_t)(py >> 3) * displayWidth + x + a;
+            const uint8_t bit = static_cast<uint8_t>(1 << (py & 7));
+            const uint16_t be = nativeSwap565(color);
+            for (int32_t k = 0; k < b - a; k++) {
+                dst[k] = be;
+                litRow[k] |= bit;
+                expRow[k] |= bit;
+            }
+        }
+        if (col >= w) {
+            col = 0;
+            r++;
+        }
+    }
+}
+
 void TFTDisplay::fillRect565(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color)
 {
     flushPendingColumns();

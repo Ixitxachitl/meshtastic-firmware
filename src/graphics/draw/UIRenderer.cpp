@@ -17,6 +17,7 @@
 #include "airtime.h"
 #include "gps/GeoCoord.h"
 #include "graphics/EmoteRenderer.h"
+#include "graphics/RGB565Runs.h"
 #include "graphics/SharedUIDisplay.h"
 #include "graphics/TFTColorRegions.h"
 #if BASEUI_NATIVE_RGB565
@@ -2156,9 +2157,14 @@ void UIRenderer::drawOEMIconScreen(const char *upperMsg, OLEDDisplay *display, O
         if (USERPREFS_OEM_IMAGE_WIDTH < SCREEN_WIDTH || USERPREFS_OEM_IMAGE_HEIGHT < SCREEN_HEIGHT)
             static_cast<TFTDisplay *>(display)->fillRect565(x, y, SCREEN_WIDTH, SCREEN_HEIGHT, TFTPalette::MeshtasticGreen);
         // The artwork's own colours; 0x0000 is transparent, so the green above shows through.
-        static const uint16_t rgb565[] = USERPREFS_OEM_IMAGE_RGB565_DATA;
-        static_cast<TFTDisplay *>(display)->drawRGB565(oemX, oemY, USERPREFS_OEM_IMAGE_WIDTH, USERPREFS_OEM_IMAGE_HEIGHT, rgb565,
-                                                       true);
+        // Encoded at compile time: only the runs reach flash, not the raw pixels
+        static constexpr uint16_t kRaw[] = USERPREFS_OEM_IMAGE_RGB565_DATA;
+        static_assert(sizeof(kRaw) / sizeof(kRaw[0]) == (size_t)USERPREFS_OEM_IMAGE_WIDTH * USERPREFS_OEM_IMAGE_HEIGHT,
+                      "USERPREFS_OEM_IMAGE_RGB565_DATA does not match USERPREFS_OEM_IMAGE_WIDTH x USERPREFS_OEM_IMAGE_HEIGHT");
+        static constexpr size_t kRunCount = rgb565runs::countRuns(kRaw, USERPREFS_OEM_IMAGE_WIDTH, USERPREFS_OEM_IMAGE_HEIGHT);
+        static constexpr auto kRuns = rgb565runs::encode<kRunCount>(kRaw, USERPREFS_OEM_IMAGE_WIDTH, USERPREFS_OEM_IMAGE_HEIGHT);
+        static_cast<TFTDisplay *>(display)->drawRGB565Runs(oemX, oemY, USERPREFS_OEM_IMAGE_WIDTH, USERPREFS_OEM_IMAGE_HEIGHT,
+                                                           kRuns.colors, kRuns.lengths, kRunCount, true);
         // All the splash text below goes over the artwork, so draw it dark; the pen comes off before the push.
         static_cast<TFTDisplay *>(display)->setPenColors(USERPREFS_OEM_TEXT_COLOR, USERPREFS_OEM_TEXT_COLOR);
 #endif
