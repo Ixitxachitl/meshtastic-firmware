@@ -378,16 +378,20 @@ void AirQualityTelemetryModule::drawFrame(OLEDDisplay *display, OLEDDisplayUiSta
     // === Collect sensor readings as label strings (no icons) ===
     std::vector<String> entries;
 
+    // Units only where there is room: on a 128px screen "PM2.5: 27ug/m3" is wider than a column.
+    const bool roomy = graphics::currentResolution == graphics::ScreenResolution::High;
+    const String ug = roomy ? "ug/m3" : "";
+
     if (m.has_pm10_standard)
-        entries.push_back("PM1: " + String(m.pm10_standard) + "ug/m3");
+        entries.push_back("PM1: " + String(m.pm10_standard) + ug);
     if (m.has_pm25_standard)
-        entries.push_back("PM2.5: " + String(m.pm25_standard) + "ug/m3");
+        entries.push_back("PM2.5: " + String(m.pm25_standard) + ug);
     if (m.has_pm100_standard)
-        entries.push_back("PM10: " + String(m.pm100_standard) + "ug/m3");
+        entries.push_back("PM10: " + String(m.pm100_standard) + ug);
     if (m.has_co2)
-        entries.push_back("CO2: " + String(m.co2) + "ppm");
+        entries.push_back("CO2: " + String(m.co2) + (roomy ? "ppm" : ""));
     if (m.has_form_formaldehyde)
-        entries.push_back("HCHO: " + String(m.form_formaldehyde) + "ppb");
+        entries.push_back("HCHO: " + String(m.form_formaldehyde) + (roomy ? "ppb" : ""));
     if (m.has_pm_voc_idx) {
         const uint16_t voc = airquality::indexFromFloat(m.pm_voc_idx);
         String vocStr = "VOC: " + String(voc);
@@ -422,8 +426,10 @@ void AirQualityTelemetryModule::drawFrame(OLEDDisplay *display, OLEDDisplayUiSta
     String leftStr = String(sender) + " (" + agoStr + ")";
     display->drawString(bodyX, currentY, leftStr); // Left side: who and when
 
-    // === Show first available metric on top-right of first line ===
-    if (!entries.empty()) {
+    // === Show first available metric on top-right of first line, if it clears the sender ===
+    const int gap = 4;
+    if (!entries.empty() && display->getStringWidth(leftStr) + gap + display->getStringWidth(entries.front()) <=
+                                 SCREEN_WIDTH - 2 * BASEUI_BODY_LR_MARGIN) {
         String valueStr = entries.front();
         int rightX = x + SCREEN_WIDTH - BASEUI_BODY_LR_MARGIN - display->getStringWidth(valueStr);
         display->drawString(rightX, currentY, valueStr);
@@ -433,17 +439,18 @@ void AirQualityTelemetryModule::drawFrame(OLEDDisplay *display, OLEDDisplayUiSta
     // === Advance to next line for remaining telemetry entries ===
     currentY += rowHeight;
 
-    // === Draw remaining entries in 2-column format (left and right) ===
-    for (size_t i = 0; i < entries.size(); i += 2) {
-        // Left column
+    // === Draw remaining entries two to a row, or one to a row when a pair would overlap ===
+    const int rightCol = SCREEN_WIDTH / 2; // right column start, relative to x
+    for (size_t i = 0; i < entries.size();) {
         display->drawString(bodyX, currentY, entries[i]);
-
-        // Right column if it exists
-        if (i + 1 < entries.size()) {
-            int rightX = x + SCREEN_WIDTH / 2;
+        if (i + 1 < entries.size() && BASEUI_BODY_LR_MARGIN + display->getStringWidth(entries[i]) + gap <= rightCol &&
+            rightCol + display->getStringWidth(entries[i + 1]) <= SCREEN_WIDTH - BASEUI_BODY_LR_MARGIN) {
+            const int rightX = x + rightCol;
             display->drawString(rightX, currentY, entries[i + 1]);
+            i += 2;
+        } else {
+            i += 1;
         }
-
         currentY += rowHeight;
     }
 }
