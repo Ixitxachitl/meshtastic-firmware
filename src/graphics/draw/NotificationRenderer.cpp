@@ -591,7 +591,9 @@ void NotificationRenderer::drawTextPrompt(OLEDDisplay *display, OLEDDisplayUiSta
     const int16_t suggestRoom = kbLimit - (boxTop + pad + lineH + 3 + fieldH + 3 + pad);
     promptSuggestionShown = std::max<int>(0, std::min<int>(promptSuggestionCount, suggestRoom / rowH));
 #else
-    promptSuggestionShown = promptSuggestionCount;
+    // Only the suggestions that keep the whole popup, key hint included, on a short screen
+    const int16_t suggestRoom = screenH - (pad + lineH + 3 + fieldH + 3 + 2 + lineH + pad);
+    promptSuggestionShown = std::max<int>(0, std::min<int>(promptSuggestionCount, suggestRoom / rowH));
 #endif
     if (promptSuggestionSel >= promptSuggestionShown)
         promptSuggestionSel = promptSuggestionShown - 1;
