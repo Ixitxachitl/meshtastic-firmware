@@ -192,6 +192,15 @@ int callback_static_file(const struct _u_request *request, struct _u_response *r
 
         file_path = msprintf("%s/%s", configWeb.files_path, file_requested);
         real_path = realpath(file_path, NULL);
+        // The web client's own page addresses, such as /messages, are not files: a page load there gets the client.
+        const char *accept = u_map_get_case(request->map_header, "Accept");
+        if (real_path == NULL && accept != NULL && strstr(accept, "text/html") != NULL) {
+            o_free(file_path);
+            o_free(url_dup_save);
+            url_dup_save = file_requested = o_strdup("index.html");
+            file_path = msprintf("%s/%s", configWeb.files_path, file_requested);
+            real_path = realpath(file_path, NULL);
+        }
         if (0 == o_strncmp(configWeb.files_path, real_path, o_strlen(configWeb.files_path))) {
             if (access(file_path, F_OK) != -1) {
                 f = fopen(file_path, "rb");
@@ -206,6 +215,9 @@ int callback_static_file(const struct _u_request *request, struct _u_response *r
                         LOG_DEBUG("Static File Server - Unknown mime type for ext %s ", get_filename_ext(file_requested));
                     }
                     u_map_put(response->map_header, "Content-Type", content_type);
+                    // Browsers give the web client its message storage only on a page isolated from other origins.
+                    u_map_put(response->map_header, "Cross-Origin-Opener-Policy", "same-origin");
+                    u_map_put(response->map_header, "Cross-Origin-Embedder-Policy", "credentialless");
                     u_map_copy_into(response->map_header, &configWeb.map_header);
 
                     if (ulfius_set_stream_response(response, 200, callback_static_file_stream, callback_static_file_stream_free,
@@ -583,6 +595,7 @@ PiWebServerThread::PiWebServerThread()
         u_map_put(&configWeb.mime_types, ".woff", "font/woff");
         u_map_put(&configWeb.mime_types, ".ico", "image/x-icon");
         u_map_put(&configWeb.mime_types, ".svg", "image/svg+xml");
+        u_map_put(&configWeb.mime_types, ".wasm", "application/wasm");
 
         webrootpath = portduino_config.webserver_root_path;
 
