@@ -4,8 +4,10 @@
 #include "RadioLibInterface.h"
 #include "airtime.h"
 #include "main.h"
+#include "mesh/WebOrigin.h"
 #include "mesh/http/ContentHelper.h"
 #include "mesh/http/WebServer.h"
+#include "mesh/http/WebSocketAPI.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
@@ -129,6 +131,36 @@ char const *contentTypes[][2] = {{".txt", "text/plain"},     {".html", "text/htm
 // Our API to handle messages to and from the radio.
 HttpAPI webAPI;
 
+// Refuses a page from an origin the node does not allow, before any handler or WebSocket handshake runs.
+static void originMiddleware(HTTPRequest *req, HTTPResponse *res, std::function<void()> next)
+{
+    const std::string origin = req->getHeader("Origin");
+    const std::string host = req->getHeader("Host");
+    // Host first: a DNS-rebinding page names a host the attacker controls, and would pass as its own origin.
+    if (webHostAllowed(host.c_str()) && webOriginAllowed(origin.c_str(), host.c_str())) {
+        next();
+        return;
+    }
+    LOG_WARN("Web: refused host %.64s origin %.64s", host.c_str(), origin.c_str());
+    if (req->getResolvedNode()->_nodeType == WEBSOCKET)
+        refuseWebSocketUpgrade();
+    res->setStatusCode(403);
+    res->setStatusText("Forbidden");
+    res->setHeader("Content-Type", "text/plain");
+    res->print("origin not allowed");
+}
+
+// Lets an allowed page from another origin read the response; originMiddleware has refused any other.
+static void setCorsHeaders(HTTPRequest *req, HTTPResponse *res, const char *methods)
+{
+    const std::string origin = req->getHeader("Origin");
+    if (!origin.empty()) {
+        res->setHeader("Access-Control-Allow-Origin", origin);
+        res->setHeader("Vary", "Origin");
+    }
+    res->setHeader("Access-Control-Allow-Methods", methods);
+}
+
 void registerHandlers(HTTPServer *insecureServer, HTTPSServer *secureServer)
 {
 
@@ -218,6 +250,9 @@ void registerHandlers(HTTPServer *insecureServer, HTTPSServer *secureServer)
     insecureServer->registerNode(nodeFlashStatic);
 #endif
     insecureServer->registerNode(nodeRoot); // This has to be last
+
+    secureServer->addMiddleware(&originMiddleware);
+    insecureServer->addMiddleware(&originMiddleware);
 }
 
 void handleAPIv1FromRadio(HTTPRequest *req, HTTPResponse *res)
@@ -241,8 +276,7 @@ void handleAPIv1FromRadio(HTTPRequest *req, HTTPResponse *res)
 
     // Status code is 200 OK by default.
     res->setHeader("Content-Type", "application/x-protobuf");
-    res->setHeader("Access-Control-Allow-Origin", "*");
-    res->setHeader("Access-Control-Allow-Methods", "GET");
+    setCorsHeaders(req, res, "GET");
     res->setHeader("X-Protobuf-Schema", "https://raw.githubusercontent.com/meshtastic/protobufs/master/meshtastic/mesh.proto");
 
     if (req->getMethod() == "OPTIONS") {
@@ -291,8 +325,7 @@ void handleAPIv1ToRadio(HTTPRequest *req, HTTPResponse *res)
 
     res->setHeader("Content-Type", "application/x-protobuf");
     res->setHeader("Access-Control-Allow-Headers", "Content-Type");
-    res->setHeader("Access-Control-Allow-Origin", "*");
-    res->setHeader("Access-Control-Allow-Methods", "PUT, OPTIONS");
+    setCorsHeaders(req, res, "PUT, OPTIONS");
     res->setHeader("X-Protobuf-Schema", "https://raw.githubusercontent.com/meshtastic/protobufs/master/meshtastic/mesh.proto");
 
     if (req->getMethod() == "OPTIONS") {
@@ -451,8 +484,7 @@ std::string htmlListDir(fs::FS &fs, const char *dirname, uint8_t levels)
 void handleFsBrowseStatic(HTTPRequest *req, HTTPResponse *res)
 {
     res->setHeader("Content-Type", "application/json");
-    res->setHeader("Access-Control-Allow-Origin", "*");
-    res->setHeader("Access-Control-Allow-Methods", "GET");
+    setCorsHeaders(req, res, "GET");
 
     std::string fileList;
     uint64_t total, used;
@@ -485,8 +517,7 @@ void handleFsDeleteStatic(HTTPRequest *req, HTTPResponse *res)
     std::string paramValDelete;
 
     res->setHeader("Content-Type", "application/json");
-    res->setHeader("Access-Control-Allow-Origin", "*");
-    res->setHeader("Access-Control-Allow-Methods", "DELETE");
+    setCorsHeaders(req, res, "DELETE");
 
     if (params->getQueryParameter("delete", paramValDelete)) {
         std::string pathDelete = "/" + paramValDelete;
@@ -2759,8 +2790,7 @@ void handleReport(HTTPRequest *req, HTTPResponse *res)
 
     if (content == "json") {
         res->setHeader("Content-Type", "application/json");
-        res->setHeader("Access-Control-Allow-Origin", "*");
-        res->setHeader("Access-Control-Allow-Methods", "GET");
+        setCorsHeaders(req, res, "GET");
     } else {
         res->setHeader("Content-Type", "text/html");
         res->println("<pre>");
@@ -2891,8 +2921,7 @@ void handleNodes(HTTPRequest *req, HTTPResponse *res)
 
     if (content == "json") {
         res->setHeader("Content-Type", "application/json");
-        res->setHeader("Access-Control-Allow-Origin", "*");
-        res->setHeader("Access-Control-Allow-Methods", "GET");
+        setCorsHeaders(req, res, "GET");
     } else {
         res->setHeader("Content-Type", "text/html");
         res->println("<pre>");
@@ -2971,8 +3000,7 @@ void handleNodes(HTTPRequest *req, HTTPResponse *res)
 void handleAdmin(HTTPRequest *req, HTTPResponse *res)
 {
     res->setHeader("Content-Type", "text/html");
-    res->setHeader("Access-Control-Allow-Origin", "*");
-    res->setHeader("Access-Control-Allow-Methods", "GET");
+    setCorsHeaders(req, res, "GET");
 
     res->println("<h1>Meshtastic</h1>");
     //    res->println("<a href=/admin/settings>Settings</a><br>");
@@ -2983,8 +3011,7 @@ void handleAdmin(HTTPRequest *req, HTTPResponse *res)
 void handleRestart(HTTPRequest *req, HTTPResponse *res)
 {
     res->setHeader("Content-Type", "text/html");
-    res->setHeader("Access-Control-Allow-Origin", "*");
-    res->setHeader("Access-Control-Allow-Methods", "GET");
+    setCorsHeaders(req, res, "GET");
 
     res->println("<h1>Meshtastic</h1>");
     res->println("Restarting");
@@ -2996,8 +3023,7 @@ void handleRestart(HTTPRequest *req, HTTPResponse *res)
 void handleScanNetworks(HTTPRequest *req, HTTPResponse *res)
 {
     res->setHeader("Content-Type", "application/json");
-    res->setHeader("Access-Control-Allow-Origin", "*");
-    res->setHeader("Access-Control-Allow-Methods", "GET");
+    setCorsHeaders(req, res, "GET");
     // res->setHeader("Content-Type", "text/html");
 
     int n = WiFi.scanNetworks();
