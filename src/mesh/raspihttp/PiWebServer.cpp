@@ -61,10 +61,12 @@ mail:   marchammermann@googlemail.com
 #include "PiWebSocketAPI.h"
 #include "PowerFSM.h"
 #include "RadioLibInterface.h"
+#include "WebFiles.h"
 #include "airtime.h"
 #include "graphics/Screen.h"
 #include "main.h"
 #include "mesh/WebOrigin.h"
+#include "mesh/http/FileBrowserPage.h"
 #include "mesh/wifi/WiFiAPClient.h"
 #include "sleep.h"
 #include <openssl/bn.h>
@@ -78,6 +80,7 @@ mail:   marchammermann@googlemail.com
 #include <yder.h>
 
 #include <cstring>
+#include <filesystem>
 #include <string>
 
 #include "PortduinoFS.h"
@@ -390,6 +393,137 @@ int handleAPIv1FromRadio(const struct _u_request *req, struct _u_response *res, 
     return U_CALLBACK_COMPLETE;
 }
 
+#if PORTDUINO_WEB_FILES
+// The page sends uploads in slices of 1 MB.
+static constexpr size_t WEB_FILES_SLICE_BYTES = 1024 * 1024;
+static constexpr size_t WEB_FILES_PREVIEW_BYTES = 8192;
+static constexpr size_t WEB_FILES_READ_BYTES = 64 * 1024;
+
+static std::string urlParam(const struct _u_request *req, const char *name)
+{
+    const char *value = u_map_get(req->map_url, name);
+    return value ? value : "";
+}
+
+static int sendReply(struct _u_response *res, const WebFiles::Reply &reply)
+{
+    ulfius_add_header_to_response(res, "Content-Type", "application/json");
+    ulfius_add_header_to_response(res, "Cache-Control", "no-store");
+    ulfius_set_string_body_response(res, reply.status, reply.json.c_str());
+    return U_CALLBACK_COMPLETE;
+}
+
+static int handleFilesList(const struct _u_request *req, struct _u_response *res, void *)
+{
+    return sendReply(res, WebFiles(configWeb.rootPath).list(urlParam(req, "path")));
+}
+
+static int handleFilesDelete(const struct _u_request *req, struct _u_response *res, void *)
+{
+    const std::string path = urlParam(req, "delete");
+    const WebFiles::Reply reply = WebFiles(configWeb.rootPath).remove(path);
+    LOG_INFO("Web files: delete %s: %d", path.c_str(), reply.status);
+    return sendReply(res, reply);
+}
+
+static int handleFilesMakeFolder(const struct _u_request *req, struct _u_response *res, void *)
+{
+    return sendReply(res, WebFiles(configWeb.rootPath).makeFolder(urlParam(req, "path")));
+}
+
+static int handleFilesMove(const struct _u_request *req, struct _u_response *res, void *)
+{
+    const std::string from = urlParam(req, "from"), to = urlParam(req, "to");
+    const WebFiles::Reply reply = WebFiles(configWeb.rootPath).move(from, to);
+    LOG_INFO("Web files: move %s to %s: %d", from.c_str(), to.c_str(), reply.status);
+    return sendReply(res, reply);
+}
+
+static int handleFilesUpload(const struct _u_request *req, struct _u_response *res, void *)
+{
+    const WebFiles files(configWeb.rootPath);
+    const std::string name = urlParam(req, "name");
+    const std::string path = name.empty() ? "" : urlParam(req, "path") + "/" + name;
+    const uint64_t offset = strtoull(urlParam(req, "offset").c_str(), nullptr, 10);
+    const std::string skipSize = urlParam(req, "skipsame");
+    const uint64_t size = strtoull(skipSize.c_str(), nullptr, 10);
+    if (offset == 0 && !skipSize.empty() && files.hasFileOfSize(path, size))
+        return sendReply(res, {200, "{\"status\":\"ok\",\"skipped\":true,\"size\":" + std::to_string(size) + "}"});
+
+    // ulfius cuts a body at max_post_body_size without a word, so compare with what the client said it sent.
+    const char *declared = u_map_get_case(req->map_header, "Content-Length");
+    const size_t length = req->binary_body ? req->binary_body_length : 0;
+    if (!declared || strtoull(declared, nullptr, 10) != length)
+        return sendReply(res, {400, "{\"status\":\"Error\",\"error\":\"the slice did not arrive whole\"}"});
+
+    const WebFiles::Reply reply = files.writeSlice(path, offset, req->binary_body, length);
+    if (reply.status != 200)
+        LOG_WARN("Web files: upload %s at %llu: %s", path.c_str(), (unsigned long long)offset, reply.json.c_str());
+    return sendReply(res, reply);
+}
+
+static ssize_t streamFile(void *file, uint64_t, char *buf, size_t max)
+{
+    const size_t got = fread(buf, 1, max, static_cast<FILE *>(file));
+    return got ? static_cast<ssize_t>(got) : U_STREAM_END; // 0 would be asked again for ever if the file shrank
+}
+
+// The page itself, or with ?p= a file: whole, or its first part as text with ?preview=1.
+static int handleFilesPage(const struct _u_request *req, struct _u_response *res, void *)
+{
+    ulfius_add_header_to_response(res, "Cache-Control", "no-store");
+    ulfius_add_header_to_response(res, "X-Content-Type-Options", "nosniff");
+    const std::string path = urlParam(req, "p");
+    if (path.empty()) {
+        ulfius_add_header_to_response(res, "Content-Type", "text/html; charset=utf-8");
+        ulfius_set_string_body_response(res, 200, FILE_BROWSER_PAGE);
+        return U_CALLBACK_COMPLETE;
+    }
+
+    const std::string real = WebFiles(configWeb.rootPath).resolve(path);
+    std::error_code error;
+    FILE *file = !real.empty() && std::filesystem::is_regular_file(real, error) ? fopen(real.c_str(), "rb") : nullptr;
+    if (!file) {
+        ulfius_set_string_body_response(res, 404, "Not found");
+        return U_CALLBACK_COMPLETE;
+    }
+    if (!urlParam(req, "preview").empty()) {
+        std::vector<char> head(WEB_FILES_PREVIEW_BYTES);
+        const size_t got = fread(head.data(), 1, head.size(), file);
+        fclose(file);
+        ulfius_add_header_to_response(res, "Content-Type", "text/plain; charset=utf-8");
+        ulfius_set_binary_body_response(res, 200, head.data(), got);
+        return U_CALLBACK_COMPLETE;
+    }
+    fseeko(file, 0, SEEK_END);
+    const uint64_t length = ftello(file);
+    rewind(file);
+    // Never a type the browser would open as a page: an uploaded .html would run as this node's own.
+    ulfius_add_header_to_response(res, "Content-Type", "application/octet-stream");
+    if (length == 0) {
+        fclose(file);
+        ulfius_set_empty_body_response(res, 200);
+    } else if (ulfius_set_stream_response(res, 200, streamFile, callback_static_file_stream_free, length, WEB_FILES_READ_BYTES,
+                                          file) != U_OK) {
+        fclose(file);
+        ulfius_set_string_body_response(res, 500, "Internal server error");
+    }
+    return U_CALLBACK_COMPLETE;
+}
+
+static void addFileEndpoints(struct _u_instance *instance)
+{
+    instance->max_post_body_size = WEB_FILES_SLICE_BYTES;
+    ulfius_add_endpoint_by_val(instance, "GET", PREFIX, "/files", 1, &handleFilesPage, NULL);
+    ulfius_add_endpoint_by_val(instance, "GET", PREFIX, "/sd", 1, &handleFilesPage, NULL);
+    ulfius_add_endpoint_by_val(instance, "GET", PREFIX, "/json/fs/browse/sd", 1, &handleFilesList, NULL);
+    ulfius_add_endpoint_by_val(instance, "DELETE", PREFIX, "/json/fs/delete/sd", 1, &handleFilesDelete, NULL);
+    ulfius_add_endpoint_by_val(instance, "POST", PREFIX, "/json/fs/mkdir/sd", 1, &handleFilesMakeFolder, NULL);
+    ulfius_add_endpoint_by_val(instance, "POST", PREFIX, "/json/fs/move/sd", 1, &handleFilesMove, NULL);
+    ulfius_add_endpoint_by_val(instance, "POST", PREFIX, "/upload/sd", 1, &handleFilesUpload, NULL);
+}
+#endif
+
 /*
 OpenSSL RSA Key Gen
 */
@@ -650,6 +784,9 @@ void PiWebServerThread::addEndpoints(struct _u_instance *instance, const char *s
     ulfius_add_endpoint_by_val(instance, "OPTIONS", PREFIX, "/api/v1/fromradio/*", 1, &handleAPIv1FromRadio, &webAPI);
     ulfius_add_endpoint_by_val(instance, "PUT", PREFIX, "/api/v1/toradio/*", 1, &handleAPIv1ToRadio, &webAPI);
     ulfius_add_endpoint_by_val(instance, "OPTIONS", PREFIX, "/api/v1/toradio/*", 1, &handleAPIv1ToRadio, &webAPI);
+#if PORTDUINO_WEB_FILES
+    addFileEndpoints(instance);
+#endif
 #ifdef HAS_PI_WEBSOCKET_API
     initPiWebSocketAPI(instance);
 #endif
