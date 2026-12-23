@@ -55,6 +55,9 @@
 #include "platform/portduino/LinuxPower.h"
 #endif
 #include "platform/portduino/PortduinoGlue.h"
+#ifdef PORTDUINO_HOST_BATTERY
+#include "platform/portduino/LinuxBattery.h"
+#endif
 #endif
 
 #ifdef HAS_ADS1115
@@ -1015,6 +1018,8 @@ bool Power::setup()
 #endif
     } else if (powerBankInit()) {
         found = true;
+    } else if (hostBatteryInit()) {
+        found = true;
     } else if (analogInit()) {
         found = true;
     } else {
@@ -1317,6 +1322,7 @@ void Power::readPowerStatus()
 
 #endif
 
+#ifndef PORTDUINO_HOST_BATTERY // the host's OS handles its own low battery, and a process has no deep sleep
     // If we have a battery at all and it is less than 0%, force deep sleep if we
     // have more than 10 low readings in a row. NOTE: min LiIon/LiPo voltage
     // is 2.0 to 2.5V, current OCV min is set to 3100 that is large enough.
@@ -1334,6 +1340,7 @@ void Power::readPowerStatus()
             powerFSM.trigger(EVENT_LOW_BATTERY);
         }
     }
+#endif
 }
 
 /**
@@ -1497,9 +1504,13 @@ int32_t Power::runOnce()
         PMU->clearIrqStatus();
     }
 #endif
-    // Only read once every 20 seconds once the power status for the app has been
-    // initialized
-    return (statusHandler && statusHandler->isInitialized()) ? (1000 * 20) : RUN_SAME;
+#ifdef PORTDUINO_HOST_BATTERY
+    constexpr int32_t readIntervalMs = 1000 * 5; // cheap to read, and the charging bolt should follow the plug
+#else
+    constexpr int32_t readIntervalMs = 1000 * 20;
+#endif
+    // Only read at this interval once the power status for the app has been initialized
+    return (statusHandler && statusHandler->isInitialized()) ? readIntervalMs : RUN_SAME;
 }
 
 #ifdef ARCH_ESP32
@@ -2410,6 +2421,52 @@ bool Power::powerBankInit()
 }
 #else
 bool Power::powerBankInit()
+{
+    return false;
+}
+#endif
+
+#ifdef PORTDUINO_HOST_BATTERY
+/**
+ * The battery of the computer meshtasticd runs on, as its kernel reports it.
+ */
+class HostBatteryLevel : public HasBatteryLevel
+{
+  public:
+    std::string dir;
+
+    // readPowerStatus() asks this first, so the other getters share its reading
+    virtual bool isBatteryConnect() override
+    {
+        LinuxBatteryStatus fresh;
+        const bool ok = readLinuxBattery(dir, fresh);
+        status = fresh;
+        return ok;
+    }
+    virtual int getBatteryPercent() override { return status.percent; }
+    virtual uint16_t getBattVoltage() override { return status.millivolts; }
+    virtual bool isVbusIn() override { return status.externalPower; }
+    virtual bool isCharging() override { return status.charging; }
+
+  private:
+    LinuxBatteryStatus status;
+};
+
+HostBatteryLevel hostBatteryLevel;
+
+bool Power::hostBatteryInit()
+{
+    hostBatteryLevel.dir = findLinuxBattery();
+    if (hostBatteryLevel.dir.empty()) {
+        LOG_WARN("No battery in /sys/class/power_supply");
+        return false;
+    }
+    LOG_INFO("Battery level from %s", hostBatteryLevel.dir.c_str());
+    batteryLevel = &hostBatteryLevel;
+    return true;
+}
+#else
+bool Power::hostBatteryInit()
 {
     return false;
 }

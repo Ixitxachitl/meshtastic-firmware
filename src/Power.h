@@ -138,6 +138,8 @@ class Power : public concurrency::OSThread
     bool serialBatteryInit();
     /// Setup a power-bank controller as the battery source
     bool powerBankInit();
+    /// Setup the host computer's own battery as the battery source
+    bool hostBatteryInit();
 #ifdef HAS_ADS1115
     /// Setup ADS1115 I2C battery level sensor
     bool ads1115Init();

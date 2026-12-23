@@ -186,6 +186,10 @@ int32_t LinuxInput::runOnce()
                         e.inputEvent = INPUT_BROKER_BACK;
                         // e.kbchar = key;
                         break;
+                    case KEY_BACKSPACE: // the composer deletes on BACK, as other keyboards send it
+                        e.inputEvent = INPUT_BROKER_BACK;
+                        e.kbchar = 0x08;
+                        break;
 
                     case KEY_UP: // Up
                         e.inputEvent = INPUT_BROKER_UP;
@@ -207,8 +211,11 @@ int32_t LinuxInput::runOnce()
                     case KEY_POWER:
                         system("poweroff");
                         break;
-                    default: // all other keys
-                        if (symbol) {
+                    default:                                       // all other keys
+                        if (code == KEY_E && (modifiers & 0x11)) { // Ctrl+E
+                            e.inputEvent = INPUT_BROKER_ANYKEY;
+                            e.kbchar = INPUT_BROKER_MSG_EMOTE_LIST;
+                        } else if (symbol) {
                             e.inputEvent = INPUT_BROKER_ANYKEY;
                             e.kbchar = symbol;
                         } else if (keymap[code]) {

@@ -248,7 +248,7 @@ void cpuDeepSleep(uint32_t msecs)
     notImplemented("cpuDeepSleep");
 }
 
-void updateBatteryLevel(uint8_t level) NOT_IMPLEMENTED("updateBatteryLevel");
+void updateBatteryLevel(uint8_t level) {}
 
 int TCPPort = SERVER_API_DEFAULT_PORT;
 bool checkConfigPort = true;
