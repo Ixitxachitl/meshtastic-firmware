@@ -2,6 +2,10 @@
 
 #if BASEUI_MAP_PNG_TILES
 
+#include "./MapAlloc.h"
+#ifdef ARCH_PORTDUINO
+#include "./MapCardMmc.h"
+#endif
 #include "./MapJpegTile.h"
 #include "./MapTileFetch.h"
 #include "./MapTileSourceSD.h"
@@ -14,7 +18,6 @@
 #endif
 
 #include <PNGdec.h>
-#include <esp_heap_caps.h>
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,7 +67,7 @@ size_t fileBufSize = 0;
 
 void *allocLarge(size_t bytes)
 {
-    void *p = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    void *p = mapAlloc(bytes);
     return p ? p : malloc(bytes);
 }
 
@@ -410,7 +413,7 @@ int refreshStyles(const char *preferred)
     if (!hadActive || active < 0 || strcmp(previous, styles[active]) != 0)
         gen++;
     memset(misses, 0, sizeof(misses)); // give tiles added since the last scan another look
-    LOG_INFO("Map: %d PNG tile style(s) on SD", numStyles);
+    LOG_INFO("Map: %d PNG tile style(s) found", numStyles);
     return numStyles;
 }
 

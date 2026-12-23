@@ -2,8 +2,9 @@
 
 #if BASEUI_MAP_JPEG_TILES
 
+#include "./MapAlloc.h"
+
 #include <JPEGDEC.h>
-#include <esp_heap_caps.h>
 #include <new>
 #include <stdlib.h>
 #include <string.h>
@@ -34,7 +35,7 @@ Result decodeTile(uint8_t *data, size_t size, uint16_t *out, int tileSize, int &
 {
     width = height = error = 0;
     if (!decoder) {
-        void *mem = heap_caps_malloc(sizeof(JPEGDEC), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        void *mem = mapAlloc(sizeof(JPEGDEC));
         if (!mem)
             mem = malloc(sizeof(JPEGDEC));
         if (!mem)

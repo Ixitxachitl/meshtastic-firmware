@@ -46,8 +46,8 @@
 #include "graphics/TFTDisplay.h"
 #endif
 #if BASEUI_MAP_PNG_TILES
+#include "graphics/niche/Map/MapAlloc.h"
 #include "graphics/niche/Map/MapPngTiles.h"
-#include <esp_heap_caps.h>
 #endif
 
 #include <algorithm>
@@ -604,7 +604,7 @@ bool drawColorBasemap(OLEDDisplay *display, int16_t offX, int16_t offY, int16_t 
     const size_t needed = (size_t)viewWidth * (size_t)viewHeight * sizeof(uint16_t);
     if (s_colorBasemapCapacity < needed) {
         free(s_colorBasemap);
-        s_colorBasemap = static_cast<uint16_t *>(heap_caps_malloc(needed, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        s_colorBasemap = static_cast<uint16_t *>(NicheGraphics::MapTiles::mapAlloc(needed));
         s_colorBasemapCapacity = s_colorBasemap ? needed : 0;
         s_colorBasemapValid = false;
         if (!s_colorBasemap)
