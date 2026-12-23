@@ -72,7 +72,7 @@ bool ESP8266SAM::Say(SamAudioOut *out, const char *str)
   if (throat) ::SetThroat(throat);
 
   // Input massaging
-  char input[256];
+  char input[257] = {0}; // the phoneme translator can fill 256 without ending them
   for (int i=0; str[i]; i++)
     input[i] = toupper((int)str[i]);
   input[strlen(str)] = 0;

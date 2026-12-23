@@ -244,6 +244,17 @@ void PrepareOutput()
 			continue;
 		}
 
+		// Speak what fits, then carry on: a long run without a pause would write past the output tables
+		if (Y == sizeof(phonemeIndexOutput) - 1)
+		{
+			int temp = X;
+			phonemeIndexOutput[Y] = 255;
+			Render();
+			X = temp;
+			Y = 0;
+			continue;
+		}
+
 		phonemeIndexOutput[Y] = A;
 		phonemeLengthOutput[Y] = phonemeLength[X];
 		stressOutput[Y] = stress[X];
@@ -277,8 +288,10 @@ void InsertBreath()
 				A = flags2[index]&1;
 				if(A != 0)
 				{
+					if (X >= 253) return; // no room for the break
 					X++;
 					mem55 = 0;
+					mem54 = 255;
 					Insert(X, 254, mem59, 0);
 					mem66++;
 					mem66++;
@@ -289,7 +302,10 @@ void InsertBreath()
 			mem66++;
 			continue;
 		}
-		X = mem54;
+		// No pause since the last break: break here, or this overwrites the end marker and never finishes
+		X = mem54 == 255 ? mem66 : mem54;
+		if (X >= 253) return;
+		mem54 = 255;
 		phonemeindex[X] = 31;   // 'Q*' glottal stop
 		phonemeLength[X] = 4;
 		stress[X] = 0;
