@@ -82,7 +82,10 @@ bool ESP8266SAM::Say(SamAudioOut *out, const char *str)
     strncat(input, "\x9b", 255);
   } else {
     strncat(input, "[", 255);
-    if (!TextToPhonemes(input)) return false; // ERROR
+    if (!TextToPhonemes(input)) { // ERROR
+      delete samdata;
+      return false;
+    }
   }
 
   // Say it!

@@ -2,6 +2,7 @@
 
 #if defined(HAS_I2S) && defined(MESHTASTIC_ENABLE_TTS)
 
+#include "audio/SamPhrase.h"
 #include "audio/sam/ESP8266SAM.h"
 #include <Arduino.h>
 #include <string.h>
@@ -68,7 +69,17 @@ void SamPcm::renderLoop()
     {
         SamRingSink sink(this);
         ESP8266SAM sam;
-        sam.Say(&sink, _text); // returns once the whole utterance is rendered, or on stop
+        const char *next = _text;
+        while (!_stop.load(std::memory_order_relaxed)) {
+            const size_t len = samPhraseLength(next);
+            if (!len)
+                break;
+            char phrase[kSamMaxPhrase + 1];
+            memcpy(phrase, next, len);
+            phrase[len] = '\0';
+            sam.Say(&sink, phrase); // returns once the phrase is rendered; samples are discarded after a stop
+            next += len;
+        }
     }
     _renderDone.store(true, std::memory_order_release);
     vTaskDelete(nullptr);
@@ -93,11 +104,8 @@ bool SamPcm::begin(const char *text)
         return false;
     }
 
-    // SAM refuses anything longer than one page; truncate rather than say nothing.
     strncpy(_text, text, sizeof(_text) - 1);
     _text[sizeof(_text) - 1] = '\0';
-    if (strlen(_text) > 254)
-        _text[254] = '\0';
 
     _head.store(0, std::memory_order_relaxed);
     _tail.store(0, std::memory_order_relaxed);

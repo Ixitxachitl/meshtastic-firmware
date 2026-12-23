@@ -3,6 +3,7 @@
 #if defined(USE_SDL_AUDIO) && defined(MESHTASTIC_ENABLE_TTS)
 
 #include "SdlAudio.h"
+#include "audio/SamPhrase.h"
 #include "audio/sam/ESP8266SAM.h"
 #include <atomic>
 #include <string>
@@ -32,30 +33,14 @@ class VectorSink : public SamAudioOut
 
 std::atomic<bool> g_speaking{false};
 
-// SAM loops forever or says nothing when a text makes more phonemes than its buffers hold, so it gets a phrase at a time.
-constexpr size_t kMaxPhrase = 60;
-
-// Takes the next phrase off text: up to a sentence end, else a space, else cut at the limit.
-std::string nextPhrase(std::string &text)
-{
-    size_t n = text.size();
-    if (n > kMaxPhrase) {
-        n = text.find_last_of(".,;:?!\n", kMaxPhrase - 1);
-        if (n == std::string::npos)
-            n = text.find_last_of(' ', kMaxPhrase - 1);
-        n = n == std::string::npos ? kMaxPhrase : n + 1;
-    }
-    std::string phrase = text.substr(0, n);
-    text.erase(0, n);
-    return phrase;
-}
-
 void renderAndQueue(std::string text)
 {
-    while (!text.empty()) {
+    const char *next = text.c_str();
+    while (const size_t len = samPhraseLength(next)) {
         VectorSink sink;
         ESP8266SAM sam;
-        sam.Say(&sink, nextPhrase(text).c_str());
+        sam.Say(&sink, std::string(next, len).c_str());
+        next += len;
         if (!sink.samples.empty())
             queuePcm(sink.samples.data(), sink.samples.size());
     }
