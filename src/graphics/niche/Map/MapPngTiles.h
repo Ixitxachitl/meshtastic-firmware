@@ -5,6 +5,7 @@
 #if BASEUI_MAP_PNG_TILES
 
 #include "./MapViewPose.h"
+#include <stddef.h>
 #include <stdint.h>
 
 // Colour basemap in device-ui's tile layout: 256px PNGs at /maps/<style>/<z>/<x>/<y>.png, or /map/<z>/<x>/<y>.png
@@ -27,6 +28,8 @@ int styleCount();
 const char *styleName(int index);
 // -1 when the card has no PNG tiles.
 int activeStyle();
+// The active style's name, or "" for none or the bare /map tree. For the fetch task; the rest are for the display task.
+void copyActiveStyle(char *name, size_t size);
 void setActiveStyle(int index);
 // Changes whenever the same view would render differently.
 uint32_t generation();

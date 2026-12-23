@@ -574,11 +574,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #endif
 // Fetch a missing map tile over WiFi, from the URL template in /maps/<style>/.url, and cache it to the card beside
 // the tiles already there. On demand only - never a bulk download, and never brings WiFi up by itself.
-// Opt-in per variant; needs BASEUI_MAP_PNG_TILES and ESP32.
+// Opt-in per variant; needs BASEUI_MAP_PNG_TILES and ESP32, or portduino on Linux with libcurl linked in.
 #ifndef BASEUI_MAP_ONLINE_TILES
 #define BASEUI_MAP_ONLINE_TILES 0
 #endif
-#if BASEUI_MAP_ONLINE_TILES && !(BASEUI_MAP_PNG_TILES && defined(ARCH_ESP32))
+#if BASEUI_MAP_ONLINE_TILES && !(BASEUI_MAP_PNG_TILES && (defined(ARCH_ESP32) || (defined(ARCH_PORTDUINO) && defined(__linux__))))
 #undef BASEUI_MAP_ONLINE_TILES
 #define BASEUI_MAP_ONLINE_TILES 0
 #endif

@@ -2,6 +2,11 @@
 
 #if BASEUI_MAP_ONLINE_TILES
 
+#include "./MapAlloc.h"
+#ifdef ARCH_PORTDUINO
+#include "./MapCardMmc.h"
+#include "./MapFetchHost.h"
+#endif
 #include "./MapGeocodeParse.h"
 #include "./MapJpegTile.h"
 #include "./MapPngTiles.h"
@@ -11,18 +16,21 @@
 #include "DebugConfiguration.h"
 #include "NodeDB.h"
 #include "SPILock.h"
+#ifndef ARCH_PORTDUINO
 #include "concurrency/OSThread.h"
+#endif
 #include "memory/MemAudit.h"
 #include "mesh/Throttle.h"
 #if defined(SENSECAP_INDICATOR)
 #include "mesh/IndicatorRemoteFS.h"
 #endif
 
+#ifndef ARCH_PORTDUINO
 #include <HTTPClient.h>
 #include <WiFi.h>
+#endif
 #include <algorithm>
 #include <atomic>
-#include <esp_heap_caps.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -45,14 +53,14 @@ struct Request {
 
 // Single producer (display task) and single consumer (the fetch task), so head/tail need no mutex.
 Request queue[kQueueSlots];
-volatile uint8_t head = 0, tail = 0;
+std::atomic<uint8_t> head{0}, tail{0};
 
-uint32_t lastDrawnMs = 0;
+std::atomic<uint32_t> lastDrawnMs{0};
 uint32_t lastRequestMs = 0;
 
-char urlTemplate[384]; // API keys make these long: a Mapbox token alone is ~100 chars
-char tileUrl[416];     // the expanded template; static, as this runs on the main loop's stack
-char templateStyle[24];
+char urlTemplate[384];  // API keys make these long: a Mapbox token alone is ~100 chars
+char tileUrl[416];      // the expanded template; static, as this runs on the main loop's stack
+char templateStyle[24]; // the style urlTemplate came from; its tiles are saved here even if another is picked meanwhile
 bool templateLoaded = false;
 
 uint8_t *buffer = nullptr;
@@ -132,6 +140,15 @@ IndicatorRemoteFS &remoteCard()
 }
 #endif
 
+bool networkUp()
+{
+#ifdef ARCH_PORTDUINO
+    return hostOnline();
+#else
+    return WiFi.status() == WL_CONNECTED;
+#endif
+}
+
 bool onlineEnabled()
 {
     return uiconfig.has_map_data && uiconfig.map_data.online_tiles;
@@ -140,12 +157,6 @@ bool onlineEnabled()
 bool mapOnScreen()
 {
     return lastDrawnMs != 0 && Throttle::isWithinTimespanMs(lastDrawnMs, kMapIdleMs);
-}
-
-const char *activeStyleName()
-{
-    const int style = Png::activeStyle();
-    return style >= 0 ? Png::styleName(style) : "";
 }
 
 // Reads the first line of a small card file into buf. False if it is missing, empty, or too long for buf - a cut
@@ -194,7 +205,8 @@ bool readFirstLine(const char *path, char *buf, size_t size)
 // in the other untouched.
 bool loadTemplate()
 {
-    const char *style = activeStyleName();
+    char style[sizeof(templateStyle)];
+    Png::copyActiveStyle(style, sizeof(style));
     if (templateLoaded && strncmp(templateStyle, style, sizeof(templateStyle) - 1) == 0)
         return urlTemplate[0] != '\0';
 
@@ -353,7 +365,7 @@ bool writeTile(const char *style, int z, int32_t x, int32_t y, const uint8_t *da
 bool ensureBuffer()
 {
     if (!buffer) {
-        buffer = static_cast<uint8_t *>(heap_caps_malloc(kMaxTileBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        buffer = static_cast<uint8_t *>(mapAlloc(kMaxTileBytes));
         if (!buffer)
             buffer = static_cast<uint8_t *>(malloc(kMaxTileBytes));
         if (buffer)
@@ -362,8 +374,15 @@ bool ensureBuffer()
     return buffer != nullptr;
 }
 
-// Fetches url into dst. Returns the length, or 0 on any failure (already logged) - including a reply that fills dst,
-// which may have been cut.
+// APP_VERSION arrives unquoted from the build flags; xstr() comes from configuration.h.
+constexpr const char *userAgent = "Meshtastic/" xstr(APP_VERSION) " (+https://meshtastic.org)";
+
+#ifdef ARCH_PORTDUINO
+size_t downloadInto(const char *url, uint8_t *dst, size_t cap, uint32_t timeoutMs)
+{
+    return hostDownload(url, dst, cap, timeoutMs, userAgent);
+}
+#else
 // Where a reply's body goes: the caller's buffer, and never past it. A full buffer makes the read fail rather than
 // hand back a cut-off file.
 class BufferSink : public Stream
@@ -450,10 +469,10 @@ void closeConnection()
     connectedHost[0] = '\0';
 }
 
+// Fetches url into dst. Returns the length, or 0 on any failure (already logged) - including a reply that fills dst,
+// which may have been cut.
 size_t downloadRequest(const char *url, uint8_t *dst, size_t cap, uint32_t timeoutMs)
 {
-    // APP_VERSION arrives unquoted from the build flags; xstr() comes from configuration.h.
-    static const char *userAgent = "Meshtastic/" xstr(APP_VERSION) " (+https://meshtastic.org)";
     char host[96];
     hostOf(url, host);
     if (!fetchClient)
@@ -528,6 +547,8 @@ size_t downloadInto(const char *url, uint8_t *dst, size_t cap, uint32_t timeoutM
     return len;
 }
 
+#endif // ARCH_PORTDUINO
+
 // Into the shared tile buffer.
 size_t downloadRaw(const char *url)
 {
@@ -579,7 +600,7 @@ int32_t runSearch()
         tmpl[sizeof(tmpl) - 1] = '\0';
     }
     char encoded[3 * sizeof(searchQuery)];
-    if (WiFi.status() != WL_CONNECTED || !Geocode::encodeQuery(searchQuery, encoded, sizeof(encoded))) {
+    if (!networkUp() || !Geocode::encodeQuery(searchQuery, encoded, sizeof(encoded))) {
         LOG_WARN("Map: address search not sent (WiFi down)");
         searchStatus = SearchState::Failed;
         return 1000;
@@ -631,7 +652,7 @@ int32_t runSuggest()
     strncpy(suggestAnswered, suggestQuery, sizeof(suggestAnswered) - 1);
     suggestAnswered[sizeof(suggestAnswered) - 1] = '\0';
 
-    if (WiFi.status() != WL_CONNECTED || !Geocode::encodeQuery(suggestQuery, suggestEncoded, sizeof(suggestEncoded)) ||
+    if (!networkUp() || !Geocode::encodeQuery(suggestQuery, suggestEncoded, sizeof(suggestEncoded)) ||
         !Geocode::expandSearchUrl(Geocode::kPhotonSearchUrl, suggestEncoded, suggestUrl, sizeof(suggestUrl))) {
         suggestStatus = SearchState::Failed;
         return 100;
@@ -677,9 +698,9 @@ bool allocRouteArrays(int32_t *&lat, int32_t *&lon, Route::Maneuver *&turns)
 {
     if (lat)
         return true;
-    lat = static_cast<int32_t *>(heap_caps_malloc(kRoutePointCap * sizeof(int32_t), MALLOC_CAP_SPIRAM));
-    lon = static_cast<int32_t *>(heap_caps_malloc(kRoutePointCap * sizeof(int32_t), MALLOC_CAP_SPIRAM));
-    turns = static_cast<Route::Maneuver *>(heap_caps_malloc(kRouteManeuverCap * sizeof(Route::Maneuver), MALLOC_CAP_SPIRAM));
+    lat = static_cast<int32_t *>(mapAlloc(kRoutePointCap * sizeof(int32_t)));
+    lon = static_cast<int32_t *>(mapAlloc(kRoutePointCap * sizeof(int32_t)));
+    turns = static_cast<Route::Maneuver *>(mapAlloc(kRouteManeuverCap * sizeof(Route::Maneuver)));
     if (lat && lon && turns) {
         memaudit::add("mapfetch", 2 * kRoutePointCap * sizeof(int32_t) + kRouteManeuverCap * sizeof(Route::Maneuver), lat);
         return true;
@@ -698,7 +719,7 @@ bool loadSaved(int slot, RouteStore::Header &h, int32_t *lat, int32_t *lon, Rout
     char path[48], temp[48];
     slotPaths(slot, path, temp);
     const size_t cap = RouteStore::maxEncodedSize(kRoutePointCap, kRouteManeuverCap);
-    uint8_t *file = static_cast<uint8_t *>(heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    uint8_t *file = static_cast<uint8_t *>(mapAlloc(cap));
     if (!file)
         return false;
     size_t len = 0;
@@ -734,7 +755,7 @@ int saveParsed(RouteStore::Header h, int slot)
     h.timeSec = routeParsed.timeSec;
 
     const size_t cap = RouteStore::maxEncodedSize(h.pointCount, h.maneuverCount);
-    uint8_t *file = static_cast<uint8_t *>(heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    uint8_t *file = static_cast<uint8_t *>(mapAlloc(cap));
     if (!file)
         return -1;
     const size_t len = RouteStore::encode(h, routeLat, routeLon, routeManeuvers, file, cap);
@@ -776,13 +797,13 @@ int32_t runRoute()
         strncpy(tmpl, Route::kDefaultRouteUrl, sizeof(tmpl) - 1);
         tmpl[sizeof(tmpl) - 1] = '\0';
     }
-    if (WiFi.status() != WL_CONNECTED)
+    if (!networkUp())
         return fail("WiFi down");
     if (!Route::buildRequestUrl(tmpl, routeRequest.fromLat, routeRequest.fromLon, routeRequest.toLat, routeRequest.toLon,
                                 routeRequest.mode, routeUrl, sizeof(routeUrl)))
         return fail("bad /maps/.route, it needs {json}");
 
-    uint8_t *reply = static_cast<uint8_t *>(heap_caps_malloc(kMaxRouteBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    uint8_t *reply = static_cast<uint8_t *>(mapAlloc(kMaxRouteBytes));
     if (!reply)
         return fail("no memory for the reply");
     const size_t len = downloadInto(routeUrl, reply, kMaxRouteBytes, kRouteTimeoutMs);
@@ -860,7 +881,7 @@ int32_t runDownload()
         return 100;
     }
 
-    if (WiFi.status() != WL_CONNECTED)
+    if (!networkUp())
         return 5000; // paused, not stopped: carries on when WiFi is back
     if (Throttle::isWithinTimespanMs(lastRequestMs, kMinRequestGapMs))
         return (int32_t)kMinRequestGapMs;
@@ -875,7 +896,7 @@ int32_t runDownload()
             return 1000;
         }
         char dir[64], finalPath[80], tempPath[80];
-        tilePaths(activeStyleName(), z, x, y, dir, finalPath, tempPath);
+        tilePaths(templateStyle, z, x, y, dir, finalPath, tempPath);
         if (cardFileExists(finalPath)) {
             downloadDone++;
             continue;
@@ -886,7 +907,7 @@ int32_t runDownload()
             return (int32_t)kMinRequestGapMs;
         }
         const size_t len = download(tileUrl);
-        if (len && writeTile(activeStyleName(), z, x, y, buffer, len)) {
+        if (len && writeTile(templateStyle, z, x, y, buffer, len)) {
             downloadDone++;
             Png::noteTileArrived(z, x, y);
         } else {
@@ -898,6 +919,14 @@ int32_t runDownload()
 }
 #endif
 
+#ifdef ARCH_PORTDUINO
+class TileFetcher final : private HostWorker
+{
+  public:
+    TileFetcher() { start(); }
+
+    void poke() { wake(); }
+#else
 class TileFetcher : private concurrency::OSThread
 {
   public:
@@ -913,6 +942,7 @@ class TileFetcher : private concurrency::OSThread
     }
 
     void poke() { wakeFreeRTOSTask(); }
+#endif
 
   private:
     virtual int32_t runOnce() override
@@ -941,14 +971,14 @@ class TileFetcher : private concurrency::OSThread
             return 1000;
 
         // Conditions can lapse between queueing and running - drop the backlog rather than fetch behind the map.
-        if (!onlineEnabled() || !mapOnScreen() || WiFi.status() != WL_CONNECTED) {
-            tail = head;
+        if (!onlineEnabled() || !mapOnScreen() || !networkUp()) {
+            tail = head.load();
             return 1000;
         }
         if (Throttle::isWithinTimespanMs(lastRequestMs, kMinRequestGapMs))
             return (int32_t)kMinRequestGapMs;
         if (!loadTemplate()) {
-            tail = head; // no .url for this style, so nothing here is fetchable
+            tail = head.load(); // no .url for this style, so nothing here is fetchable
             return 1000;
         }
 
@@ -958,7 +988,7 @@ class TileFetcher : private concurrency::OSThread
         // The map keeps asking for a tile while it downloads, and the queue can only drop repeats of what is still
         // waiting - so a request can arrive for a tile that has just been saved. Found on the card, it costs no request.
         char dir[64], finalPath[80], tempPath[80];
-        tilePaths(activeStyleName(), request.z, request.x, request.y, dir, finalPath, tempPath);
+        tilePaths(templateStyle, request.z, request.x, request.y, dir, finalPath, tempPath);
         if (cardFileExists(finalPath)) {
             Png::noteTileArrived(request.z, request.x, request.y);
             return 1;
@@ -969,7 +999,7 @@ class TileFetcher : private concurrency::OSThread
             return (int32_t)kMinRequestGapMs;
 
         const size_t len = download(tileUrl);
-        if (len && writeTile(activeStyleName(), request.z, request.x, request.y, buffer, len)) {
+        if (len && writeTile(templateStyle, request.z, request.x, request.y, buffer, len)) {
             LOG_INFO("Map: fetched z%d/%d/%d (%u bytes)", request.z, (int)request.x, (int)request.y, (unsigned)len);
             Png::noteTileArrived(request.z, request.x, request.y);
         }
@@ -988,7 +1018,7 @@ void noteMapDrawn()
 
 void requestTile(int z, int32_t x, int32_t y)
 {
-    if (z < 0 || z > 19 || !onlineEnabled() || !mapOnScreen() || WiFi.status() != WL_CONNECTED)
+    if (z < 0 || z > 19 || !onlineEnabled() || !mapOnScreen() || !networkUp())
         return;
 
     const uint8_t next = (uint8_t)((head + 1) % kQueueSlots);
@@ -1011,7 +1041,7 @@ void requestTile(int z, int32_t x, int32_t y)
 bool startSearch(const char *query)
 {
     const SearchState state = searchStatus;
-    if (state == SearchState::Queued || state == SearchState::Running || !query || !query[0] || WiFi.status() != WL_CONNECTED)
+    if (state == SearchState::Queued || state == SearchState::Running || !query || !query[0] || !networkUp())
         return false;
     strncpy(searchQuery, query, sizeof(searchQuery) - 1);
     searchQuery[sizeof(searchQuery) - 1] = '\0';
@@ -1037,7 +1067,7 @@ int searchResults(const Geocode::Result *&results)
 bool startSuggest(const char *query, bool near, double lat, double lon)
 {
     const SearchState state = suggestStatus;
-    if (state == SearchState::Queued || state == SearchState::Running || !query || !query[0] || WiFi.status() != WL_CONNECTED)
+    if (state == SearchState::Queued || state == SearchState::Running || !query || !query[0] || !networkUp())
         return false;
     strncpy(suggestQuery, query, sizeof(suggestQuery) - 1);
     suggestQuery[sizeof(suggestQuery) - 1] = '\0';
@@ -1098,7 +1128,7 @@ void wake()
 bool startRoute(double fromLat, double fromLon, double toLat, double toLon, Route::Mode mode, const RouteStore::Header &saveAs,
                 int saveSlot)
 {
-    if (!routeJobFree() || WiFi.status() != WL_CONNECTED)
+    if (!routeJobFree() || !networkUp())
         return false;
     routeRequest.fromLat = fromLat;
     routeRequest.fromLon = fromLon;

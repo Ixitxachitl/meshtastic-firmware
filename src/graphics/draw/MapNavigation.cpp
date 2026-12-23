@@ -20,7 +20,7 @@
 #include "security/EncryptedStorage.h"
 #endif
 #if BASEUI_MAP_ROUTING
-#include <esp_heap_caps.h>
+#include "graphics/niche/Map/MapAlloc.h"
 #endif
 
 #include <math.h>
@@ -129,18 +129,18 @@ bool reserve(uint32_t points, uint16_t turns)
         free(mercX);
         free(mercY);
         free(cumulative);
-        latE7 = static_cast<int32_t *>(heap_caps_malloc(points * sizeof(int32_t), MALLOC_CAP_SPIRAM));
-        lonE7 = static_cast<int32_t *>(heap_caps_malloc(points * sizeof(int32_t), MALLOC_CAP_SPIRAM));
-        mercX = static_cast<uint32_t *>(heap_caps_malloc(points * sizeof(uint32_t), MALLOC_CAP_SPIRAM));
-        mercY = static_cast<uint32_t *>(heap_caps_malloc(points * sizeof(uint32_t), MALLOC_CAP_SPIRAM));
-        cumulative = static_cast<float *>(heap_caps_malloc(points * sizeof(float), MALLOC_CAP_SPIRAM));
+        latE7 = static_cast<int32_t *>(NicheGraphics::MapTiles::mapAlloc(points * sizeof(int32_t)));
+        lonE7 = static_cast<int32_t *>(NicheGraphics::MapTiles::mapAlloc(points * sizeof(int32_t)));
+        mercX = static_cast<uint32_t *>(NicheGraphics::MapTiles::mapAlloc(points * sizeof(uint32_t)));
+        mercY = static_cast<uint32_t *>(NicheGraphics::MapTiles::mapAlloc(points * sizeof(uint32_t)));
+        cumulative = static_cast<float *>(NicheGraphics::MapTiles::mapAlloc(points * sizeof(float)));
         pointCap = (latE7 && lonE7 && mercX && mercY && cumulative) ? points : 0;
         if (!pointCap)
             return false;
     }
     if (turns > maneuverCap) {
         free(maneuvers);
-        maneuvers = static_cast<Route::Maneuver *>(heap_caps_malloc(turns * sizeof(Route::Maneuver), MALLOC_CAP_SPIRAM));
+        maneuvers = static_cast<Route::Maneuver *>(NicheGraphics::MapTiles::mapAlloc(turns * sizeof(Route::Maneuver)));
         maneuverCap = maneuvers ? turns : 0;
         if (!maneuverCap)
             return false;

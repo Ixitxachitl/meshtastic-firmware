@@ -69,7 +69,7 @@ class SdFs
     }
 
     bool exists(const char *path) { return MapCardFs.exists(path); }
-    bool remove(const char *path) { return MapCardFs.remove(path); }
+    bool remove(const char *path) { return MapCardFs.exists(path) && MapCardFs.remove(path); }
     bool rename(const char *from, const char *to) { return MapCardFs.rename(from, to); }
 
     // With `parents`, each missing folder on the way down is made too.

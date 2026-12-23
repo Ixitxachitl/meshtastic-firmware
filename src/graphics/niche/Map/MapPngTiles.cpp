@@ -18,6 +18,8 @@
 #endif
 
 #include <PNGdec.h>
+#include <atomic>
+#include <mutex>
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,8 +42,8 @@ constexpr size_t kMaxFileBytes = 512 * 1024; // larger files are not map tiles
 
 char styles[kMaxStyles][kNameSize];
 int numStyles = 0;
-int active = -1;
-uint32_t gen = 1; // starts above 0, so zeroed miss slots never match
+std::atomic<int> active{-1};
+std::atomic<uint32_t> gen{1}; // starts above 0, so zeroed miss slots never match
 
 struct TileKey {
     uint32_t gen;
@@ -58,6 +60,7 @@ struct TileSlot {
 
 TileSlot tiles[kTileSlots];
 TileKey misses[kMissSlots];
+std::mutex sharedState; // guards misses and styles, which the fetch task also touches
 int nextMiss = 0;
 uint32_t useClock = 0;
 
@@ -259,9 +262,12 @@ const uint16_t *fetchTile(int z, int32_t x, int32_t y)
             return t.pixels;
         }
     }
-    for (const auto &m : misses) {
-        if (m == key)
-            return nullptr;
+    {
+        std::lock_guard<std::mutex> g(sharedState);
+        for (const auto &m : misses) {
+            if (m == key)
+                return nullptr;
+        }
     }
 
     TileSlot *slot = &tiles[0];
@@ -284,8 +290,11 @@ const uint16_t *fetchTile(int z, int32_t x, int32_t y)
     const TileLoad result = loadTile(key, slot->pixels);
     if (result != TileLoad::Loaded) {
         if (result == TileLoad::Missing) {
-            misses[nextMiss] = key;
-            nextMiss = (nextMiss + 1) % kMissSlots;
+            {
+                std::lock_guard<std::mutex> g(sharedState);
+                misses[nextMiss] = key;
+                nextMiss = (nextMiss + 1) % kMissSlots;
+            }
 #if BASEUI_MAP_ONLINE_TILES
             // The miss slot is what keeps this to one request per tile rather than one per frame.
             Fetch::requestTile(z, x, y);
@@ -334,6 +343,7 @@ void fillRect(uint16_t *dst, int16_t w, int16_t sx0, int16_t sx1, int16_t sy0, i
 
 int refreshStyles(const char *preferred)
 {
+    std::lock_guard<std::mutex> shared(sharedState);
     char wanted[kNameSize] = {};
     const bool havePreferred = preferred != nullptr;
     if (havePreferred)
@@ -453,23 +463,26 @@ bool seedDefaultStyle()
 // quiet instead, with a ceiling so a long run of fetches still shows progress.
 constexpr uint32_t kArrivalSettleMs = 750;    // quiet period before a burst is published
 constexpr uint32_t kArrivalMaxDeferMs = 4000; // ...and the longest a steady stream can hold it off
-bool arrivalsPending = false;
-uint32_t lastArrivalMs = 0;
-uint32_t arrivalsSinceMs = 0;
+std::atomic<bool> arrivalsPending{false};
+std::atomic<uint32_t> lastArrivalMs{0};
+std::atomic<uint32_t> arrivalsSinceMs{0};
 
 void noteTileArrived(int z, int32_t x, int32_t y)
 {
-    for (auto &m : misses) {
-        if (m.gen == gen && m.z == z && m.x == x && m.y == y)
-            m = TileKey{};
+    {
+        std::lock_guard<std::mutex> g(sharedState);
+        for (auto &m : misses) {
+            if (m.gen == gen && m.z == z && m.x == x && m.y == y)
+                m = TileKey{};
+        }
     }
     // Only the bookkeeping here; generation() decides when the screen is told, so a tile landing while the
     // next is already downloading does not cost a rebuild of its own.
-    if (!arrivalsPending) {
-        arrivalsPending = true;
-        arrivalsSinceMs = millis();
-    }
     lastArrivalMs = millis();
+    if (!arrivalsPending) {
+        arrivalsSinceMs = millis();
+        arrivalsPending = true;
+    }
 }
 
 int styleCount()
@@ -485,6 +498,13 @@ const char *styleName(int index)
 int activeStyle()
 {
     return active;
+}
+
+void copyActiveStyle(char *name, size_t size)
+{
+    std::lock_guard<std::mutex> g(sharedState);
+    const int index = active;
+    snprintf(name, size, "%s", index >= 0 ? styles[index] : "");
 }
 
 void setActiveStyle(int index)

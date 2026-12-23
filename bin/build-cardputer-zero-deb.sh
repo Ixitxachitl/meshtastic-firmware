@@ -49,7 +49,7 @@ Architecture: arm64
 Section: APPLaunch
 Priority: optional
 Maintainer: Meshtastic <noreply@meshtastic.org>
-Depends: ${DEPENDS:+$DEPENDS, }python3, util-linux
+Depends: ${DEPENDS:+$DEPENDS, }ca-certificates, python3, util-linux
 Description: Meshtastic node for the M5Stack CardputerZero
  Runs a Meshtastic node with its colour interface on the built-in screen,
  using the Cap LoRa-1262. Started from the CardputerZero launcher.
