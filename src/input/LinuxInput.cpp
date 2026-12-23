@@ -1,6 +1,7 @@
 #include "configuration.h"
 #if ARCH_PORTDUINO
 #include "LinuxInput.h"
+#include "graphics/draw/NotificationRenderer.h"
 #include "platform/portduino/PortduinoGlue.h"
 #include <assert.h>
 #include <ctype.h>
@@ -44,6 +45,16 @@ static unsigned int cardputerZeroArrow(unsigned int code)
     default:
         return code;
     }
+}
+
+// The composer turns menuMode off; the text field that map search and waypoints use does not
+static bool typingText()
+{
+#if HAS_SCREEN
+    if (graphics::NotificationRenderer::current_notification_type == graphics::notificationTypeEnum::text_prompt)
+        return true;
+#endif
+    return !inputBroker || !inputBroker->menuMode;
 }
 
 LinuxInput::LinuxInput(const char *name) : concurrency::OSThread(name)
@@ -129,7 +140,7 @@ int32_t LinuxInput::runOnce()
                 char symbol = 0;
                 if (portduino_config.keyboardLayout == "cardputer-zero") {
                     symbol = cardputerZeroSymbol(code);
-                    if (inputBroker && inputBroker->menuMode)
+                    if (!typingText())
                         code = cardputerZeroArrow(code);
                 }
 
