@@ -8,6 +8,7 @@ on:
     paths:
       - .github/workflows/build_cardputer_zero.yml
       - bin/build-cardputer-zero-deb.sh
+      - bin/patch-cardputer-zero-web.py
       - bin/web.version
       - packaging/cardputer-zero/**
       - variants/native/**

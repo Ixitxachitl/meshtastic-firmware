@@ -37,9 +37,23 @@ rsvg-convert -w 128 -h 128 bin/org.meshtastic.meshtasticd.svg -o "$APPLAUNCH/sha
 
 WEB=$ROOT/usr/share/meshtastic-app/web
 install -d "$WEB"
-curl -fsSL --retry 5 --retry-all-errors "https://github.com/meshtastic/web/releases/download/v$(cat bin/web.version)/build.tar" -o "$WORK/web.tar"
+fetch() { curl -fsSL --retry 5 --retry-all-errors "$1" -o "$2"; }
+WEB_TAG=v$(cat bin/web.version)
+fetch "https://github.com/meshtastic/web/releases/download/$WEB_TAG/build.tar" "$WORK/web.tar"
 tar -xf "$WORK/web.tar" -C "$WEB" --no-same-owner
 gunzip -r "$WEB"
+
+# The client's release leaves out the SQLite file it stores messages with.
+WASM=$(grep -rhoE 'sqlite3-[A-Za-z0-9_-]+\.wasm' "$WEB" | sort -u)
+if [[ -n $WASM && ! -e $WEB/$WASM ]]; then
+	fetch "https://raw.githubusercontent.com/meshtastic/web/$WEB_TAG/pnpm-lock.yaml" "$WORK/pnpm-lock.yaml"
+	SQLITE=$(sed -n "s/^  '@sqlite.org\/sqlite-wasm@\([^'(]*\)':.*/\1/p" "$WORK/pnpm-lock.yaml" | sort -u)
+	fetch "https://registry.npmjs.org/@sqlite.org/sqlite-wasm/-/sqlite-wasm-$SQLITE.tgz" "$WORK/sqlite.tgz"
+	tar -xOzf "$WORK/sqlite.tgz" package/dist/sqlite3.wasm >"$WEB/$WASM"
+	chmod 644 "$WEB/$WASM"
+fi
+
+bin/patch-cardputer-zero-web.py "$WEB" "$SRC/web-connect.js"
 
 # dpkg-shlibdeps insists on a source package layout.
 mkdir "$WORK/debian"
