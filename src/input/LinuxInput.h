@@ -3,6 +3,7 @@
 // macOS / non-Linux builds have no <linux/input.h> or epoll, and the
 // headless build doesn't need real keyboards anyway.
 #if ARCH_PORTDUINO && defined(__linux__)
+#include "HoldToClose.h"
 #include "InputBroker.h"
 #include "concurrency/OSThread.h"
 #include <assert.h>
@@ -30,6 +31,9 @@ class LinuxInput : public Observable<const InputEvent *>, public concurrency::OS
     virtual int32_t runOnce() override;
 
   private:
+    void handleHold(HoldToClose::Action action);
+
+    HoldToClose escHold; // CardputerZero only
     const char *_originName;
     bool firstTime = 1;
     int shift = 0;

@@ -1,6 +1,8 @@
 #include "configuration.h"
 #if ARCH_PORTDUINO
 #include "LinuxInput.h"
+#include "PowerFSM.h"
+#include "UptimeClock.h"
 #include "graphics/draw/NotificationRenderer.h"
 #include "platform/portduino/PortduinoGlue.h"
 #include <assert.h>
@@ -74,6 +76,49 @@ void LinuxInput::deInit()
     epollfd = -1;
 }
 
+static constexpr const char *HOLD_HINT = "Keep holding to close";
+
+void LinuxInput::handleHold(HoldToClose::Action action)
+{
+    InputEvent cancel = {};
+    cancel.source = _originName;
+    cancel.inputEvent = INPUT_BROKER_CANCEL;
+
+    switch (action) {
+    case HoldToClose::Action::None:
+        break;
+    case HoldToClose::Action::Tap:
+        notifyObservers(&cancel);
+        break;
+    case HoldToClose::Action::ShowHint:
+#if HAS_SCREEN
+        if (screen) {
+            powerFSM.trigger(EVENT_INPUT); // wakes a dark screen
+            // An open menu or text field closes as Esc closes it, rather than being drawn over and left half open.
+            if (graphics::NotificationRenderer::isMenuShowing())
+                notifyObservers(&cancel);
+            const std::string hint = std::string(HOLD_HINT) + "\n" + std::to_string(escHold.secondsLeft());
+            screen->showSimpleBanner(hint.c_str());
+            screen->runNow();
+        }
+#endif
+        break;
+    case HoldToClose::Action::HideHint:
+#if HAS_SCREEN
+        // Something else may have put up a banner since
+        if (screen && strncmp(graphics::NotificationRenderer::alertBannerMessage, HOLD_HINT, strlen(HOLD_HINT)) == 0) {
+            graphics::NotificationRenderer::resetBanner();
+            screen->runNow();
+        }
+#endif
+        break;
+    case HoldToClose::Action::Close:
+        LOG_INFO("Esc held, closing");
+        shutdownAtMsec = Time::skipZero(Time::getMillis());
+        break;
+    }
+}
+
 int32_t LinuxInput::runOnce()
 {
 
@@ -114,6 +159,7 @@ int32_t LinuxInput::runOnce()
         perror("epoll_wait failed");
         return disable();
     } else if (nfds == 0) {
+        handleHold(escHold.poll(Time::getMillis()));
         return 50;
     }
 
@@ -142,6 +188,13 @@ int32_t LinuxInput::runOnce()
                     symbol = cardputerZeroSymbol(code);
                     if (!typingText())
                         code = cardputerZeroArrow(code);
+                    if (code == KEY_ESC) {
+                        if (value == 1)
+                            escHold.press(Time::getMillis());
+                        else if (value == 0)
+                            handleHold(escHold.release());
+                        continue;
+                    }
                 }
 
                 switch (code) {
@@ -250,6 +303,9 @@ int32_t LinuxInput::runOnce()
             }
         }
     }
+
+    // After the reads, so that a release already waiting still counts as a tap
+    handleHold(escHold.poll(Time::getMillis()));
 
     return 50; // Keyscan every 50msec to avoid key bounce
 }
