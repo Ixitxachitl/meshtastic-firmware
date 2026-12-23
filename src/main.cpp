@@ -1127,6 +1127,11 @@ void setup()
     if (portduino_config.displayPanel == x11 || portduino_config.displayPanel == sdl)
         kb_found = true;
 #endif
+#if ARCH_PORTDUINO && defined(__linux__)
+    // LinuxInput only reports its keyboard once its thread runs, after the modules have looked for one.
+    if (portduino_config.keyboardDevice != "")
+        kb_found = true;
+#endif
 
     // Set osk_found for trackball/encoder devices BEFORE setupModules so CannedMessageModule can detect it
 #if defined(HAS_TRACKBALL) || (defined(INPUTDRIVER_ENCODER_TYPE) && INPUTDRIVER_ENCODER_TYPE == 2)

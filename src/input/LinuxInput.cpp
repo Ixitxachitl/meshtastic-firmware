@@ -44,9 +44,11 @@ int32_t LinuxInput::runOnce()
         fd = open(portduino_config.keyboardDevice.c_str(), O_RDWR | O_CLOEXEC);
         if (fd < 0)
             return disable();
-        ret = ioctl(fd, EVIOCGRAB, (void *)1);
-        if (ret != 0)
-            return disable();
+        if (portduino_config.keyboardGrab) {
+            ret = ioctl(fd, EVIOCGRAB, (void *)1);
+            if (ret != 0)
+                return disable();
+        }
 
         epollfd = epoll_create1(EPOLL_CLOEXEC);
         assert(epollfd >= 0);

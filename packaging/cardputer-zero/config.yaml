@@ -1,0 +1,32 @@
+# M5Stack CardputerZero with Cap LoRa-1262 (U214)
+Lora:
+  Module: sx1262
+  spidev: spidev0.1 # Kernel controls CE1; leave CS unset. The LCD uses CE0.
+  spiSpeed: 1000000
+  gpiochip: 0
+  IRQ: 23
+  Reset: 26
+  Busy: 22
+  DIO2_AS_RF_SWITCH: true
+  DIO3_TCXO_VOLTAGE: 3.0
+
+GPS:
+  # Enable GPS in the saved Position settings to use this UART.
+  SerialPath: /dev/serial0
+
+Display:
+  Panel: FB
+  Width: 320
+  Height: 170
+  OffsetRotate: 0
+
+Input:
+  KeyboardDevice: /dev/input/cardputer-keyboard
+  KeyboardGrab: false # the launcher needs to see a long press on Home
+
+Logging:
+  LogLevel: info
+
+General:
+  MaxNodes: 200
+  MaxMessageQueue: 100

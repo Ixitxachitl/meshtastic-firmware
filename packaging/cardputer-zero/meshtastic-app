@@ -1,0 +1,47 @@
+#!/bin/bash
+# Started by APPLaunch: runs meshtasticd in the foreground until it is shut down or force-closed.
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/meshtastic-app"
+mkdir -p "$data_dir" || exit 1
+exec >"$data_dir/app.log" 2>&1
+
+leds=/sys/class/leds
+ui_lock=/usr/share/APPLaunch/bin/ui_lock.py
+
+# The launcher redraws the screen unless the running app holds this lock.
+if [[ -f $ui_lock ]] && lock_file=$(python3 "$ui_lock" path) && [[ -n $lock_file ]]; then
+	exec 9<>"$lock_file"
+	flock -x -w 10 9 || {
+		echo "The launcher did not release the screen"
+		exit 1
+	}
+fi
+
+set_led() {
+	echo "$2" >"$leds/$1/brightness" || echo "Can't set $1 to $2; check permissions on $leds/$1/brightness"
+}
+
+pid=
+# The launcher closes apps with SIGINT, but meshtasticd saves its state on SIGTERM.
+trap '[[ -n $pid ]] && kill -TERM "$pid" 2>/dev/null' INT TERM
+trap 'set_led ext_5v_out 0' EXIT
+
+set_led ext_usb_gpio_fun 0 # GPIO23/26 to the cap
+set_led ext_5v_out 1       # power the cap
+sleep 1
+
+# Node identity from the board serial, so it does not depend on the Bluetooth adapter being up.
+hwid=()
+serial=$(tr -d '\0' </sys/firmware/devicetree/base/serial-number 2>/dev/null)
+if [[ -n $serial ]]; then
+	digest=$(printf '%s' "$serial" | sha256sum)
+	hwid=(--hwid "02${digest:0:10}")
+fi
+
+/usr/lib/meshtastic-app/meshtasticd --config=/etc/meshtastic-app/config.yaml --fsdir="$data_dir" "${hwid[@]}" 9>&- &
+pid=$!
+# A trapped signal interrupts wait, so keep waiting until the process is really gone.
+while kill -0 "$pid" 2>/dev/null; do
+	wait "$pid"
+	status=$?
+done
+exit "${status:-1}"

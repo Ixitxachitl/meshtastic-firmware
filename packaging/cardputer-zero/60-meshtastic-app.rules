@@ -1,0 +1,2 @@
+# Stable name for the built-in keyboard, whose event number changes between boots
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="tca8418c", SYMLINK+="input/cardputer-keyboard"

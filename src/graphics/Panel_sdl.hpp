@@ -22,7 +22,9 @@ Porting for SDL:
 
 #define SDL_MAIN_HANDLED
 // cppcheck-suppress preprocessorErrorDirective
-#if __has_include(<SDL2/SDL.h>)
+#if defined(PORTDUINO_NO_SDL)
+// Built without SDL even where its headers are installed
+#elif __has_include(<SDL2/SDL.h>)
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_main.h>
 #elif __has_include(<SDL.h>)
@@ -68,16 +70,16 @@ struct monitor_t {
 //----------------------------------------------------------------------------
 
 struct Touch_sdl : public ITouch {
-  Panel_sdl *panel = nullptr;
+    Panel_sdl *panel = nullptr;
 
-  Touch_sdl() = default;
-  explicit Touch_sdl(Panel_sdl *panel_) : panel(panel_) {}
+    Touch_sdl() = default;
+    explicit Touch_sdl(Panel_sdl *panel_) : panel(panel_) {}
 
     bool init(void) override { return true; }
     void wakeup(void) override {}
     void sleep(void) override {}
     bool isEnable(void) override { return true; };
-  uint_fast8_t getTouchRaw(touch_point_t *tp, uint_fast8_t count) override;
+    uint_fast8_t getTouchRaw(touch_point_t *tp, uint_fast8_t count) override;
 };
 
 //----------------------------------------------------------------------------
@@ -192,7 +194,7 @@ struct Panel_sdl : public Panel_FrameBufferBase {
 #if defined(SDL_h_)
 inline uint_fast8_t lgfx::v1::Touch_sdl::getTouchRaw(touch_point_t *tp, uint_fast8_t count)
 {
-  return panel ? panel->getTouchRaw(tp, count) : 0;
+    return panel ? panel->getTouchRaw(tp, count) : 0;
 }
 #endif
 #endif

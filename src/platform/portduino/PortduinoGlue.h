@@ -217,11 +217,10 @@ extern struct portduino_config_struct {
         {use_sx1268, "sx1268"}, {use_sx1280, "sx1280"}, {use_lr1110, "lr1110"}, {use_lr1120, "lr1120"},
         {use_lr1121, "lr1121"}, {use_llcc68, "LLCC68"}, {use_lr2021, "lr2021"}, {use_transparent, "transparent"}};
 
-    std::map<screen_modules, std::string> screen_names = {{x11, "X11"},         {sdl, "SDL"},         {fb, "FB"},
-                                                          {st7789, "ST7789"},   {st7735, "ST7735"},   {st7735s, "ST7735S"},
-                                                          {st7796, "ST7796"},   {ili9341, "ILI9341"}, {ili9342, "ILI9342"},
-                                                          {ili9486, "ILI9486"}, {ili9488, "ILI9488"}, {hx8357d, "HX8357D"},
-                                                          {hub75, "HUB75"}};
+    std::map<screen_modules, std::string> screen_names = {
+        {x11, "X11"},         {sdl, "SDL"},         {fb, "FB"},           {st7789, "ST7789"},   {st7735, "ST7735"},
+        {st7735s, "ST7735S"}, {st7796, "ST7796"},   {ili9341, "ILI9341"}, {ili9342, "ILI9342"}, {ili9486, "ILI9486"},
+        {ili9488, "ILI9488"}, {hx8357d, "HX8357D"}, {hub75, "HUB75"}};
 
     lora_module_enum lora_module;
     bool has_rfswitch_table = false;
@@ -344,6 +343,7 @@ extern struct portduino_config_struct {
 
     // Input
     std::string keyboardDevice = "";
+    bool keyboardGrab = true; // take the keyboard exclusively, hiding its keys from other programs
     std::string pointerDevice = "";
     std::string joystickDevice = "";
     // Joystick/gamepad button map: evdev button code -> lowercase action name
@@ -703,6 +703,8 @@ extern struct portduino_config_struct {
         out << YAML::Key << "Input" << YAML::Value << YAML::BeginMap;
         if (keyboardDevice != "")
             out << YAML::Key << "KeyboardDevice" << YAML::Value << keyboardDevice;
+        if (!keyboardGrab)
+            out << YAML::Key << "KeyboardGrab" << YAML::Value << keyboardGrab;
         if (pointerDevice != "")
             out << YAML::Key << "PointerDevice" << YAML::Value << pointerDevice;
         if (joystickDevice != "")

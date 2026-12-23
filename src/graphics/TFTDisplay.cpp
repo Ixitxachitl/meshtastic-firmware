@@ -1178,6 +1178,7 @@ static LGFX *tft = nullptr;
 
 static TFT_eSPI *tft = nullptr; // Invoke library, pins defined in User_Setup.h
 #elif ARCH_PORTDUINO
+#include "Panel_linuxfb.hpp"
 #include "Panel_sdl.hpp"
 #include <LovyanGFX.hpp> // Graphics and font library for ST7735 driver chip
 
@@ -1208,6 +1209,10 @@ class LGFX : public lgfx::LGFX_Device
             _panel_instance = new lgfx::Panel_ILI9488;
         else if (portduino_config.displayPanel == hx8357d)
             _panel_instance = new lgfx::Panel_HX8357D;
+#if defined(__linux__)
+        else if (portduino_config.displayPanel == fb)
+            _panel_instance = new lgfx::Panel_linuxfb;
+#endif
 #if defined(SDL_h_)
 
         else if (portduino_config.displayPanel == sdl)
@@ -1225,7 +1230,7 @@ class LGFX : public lgfx::LGFX_Device
         buscfg.pin_dc = portduino_config.displayDC.pin; // Set SPI DC pin number (-1 = disable)
 
         _bus_instance.config(buscfg); // applies the set value to the bus.
-        if (portduino_config.displayPanel != x11 && portduino_config.displayPanel != sdl)
+        if (portduino_config.displayPanel != x11 && portduino_config.displayPanel != sdl && portduino_config.displayPanel != fb)
             _panel_instance->setBus(&_bus_instance); // set the bus on the panel.
 
         auto cfg = _panel_instance->config(); // Gets a structure for display panel settings.

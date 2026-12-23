@@ -173,6 +173,12 @@ Display:
 #  OffsetRotate: 1
 #  Invert: true
 
+### Linux framebuffer (/dev/fb0), for a display the kernel already drives
+#  Panel: FB
+#  Width: 320
+#  Height: 170
+#  OffsetRotate: 0
+
 ### You can also specify the spi device for the display to use
 # spidev: spidev0.0
 
@@ -218,6 +224,8 @@ Input:
 ### Configure device for direct keyboard input
 
 #  KeyboardDevice: /dev/input/by-id/usb-_Raspberry_Pi_Internal_Keyboard-event-kbd
+### Take the keyboard exclusively (default). Set false to let other programs see its keys too.
+#  KeyboardGrab: false
 
 ### Configure device for USB gamepad/joystick input (evdev). The D-pad drives
 ### Up/Down/Left/Right; buttons are mapped below. Find button codes with `evtest`.

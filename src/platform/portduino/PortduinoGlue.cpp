@@ -1603,6 +1603,7 @@ bool applyConfig(YAML::Node yamlConfig)
         }
         if (yamlConfig["Input"]) {
             portduino_config.keyboardDevice = (yamlConfig["Input"]["KeyboardDevice"]).as<std::string>("");
+            portduino_config.keyboardGrab = yamlConfig["Input"]["KeyboardGrab"].as<bool>(true);
             portduino_config.pointerDevice = (yamlConfig["Input"]["PointerDevice"]).as<std::string>("");
             portduino_config.joystickDevice = (yamlConfig["Input"]["JoystickDevice"]).as<std::string>("");
             if (yamlConfig["Input"]["JoystickButtons"]) {

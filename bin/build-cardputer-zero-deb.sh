@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Builds meshtasticd for the M5Stack CardputerZero and packages it as an APPLaunch app.
+# Run on arm64 Debian 13 (or an arm64 debian:trixie container).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+PIO_ENV=native-cardputer-zero
+SRC=packaging/cardputer-zero
+ARCH=$(dpkg --print-architecture)
+
+if [[ $ARCH != arm64 ]]; then
+	echo "The CardputerZero needs an arm64 build, but this machine is $ARCH." >&2
+	exit 1
+fi
+for tool in pio rsvg-convert dpkg-shlibdeps; do
+	command -v "$tool" >/dev/null || {
+		echo "Missing $tool (needs platformio, librsvg2-bin and dpkg-dev)." >&2
+		exit 1
+	}
+done
+
+pio run -e "$PIO_ENV"
+
+VERSION=$(bin/buildinfo.py long)
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+ROOT=$WORK/root
+APPLAUNCH=$ROOT/usr/share/APPLaunch
+
+install -Dm755 -s ".pio/build/$PIO_ENV/meshtasticd" "$ROOT/usr/lib/meshtastic-app/meshtasticd"
+install -Dm644 "$SRC/config.yaml" "$ROOT/etc/meshtastic-app/config.yaml"
+install -Dm644 "$SRC/60-meshtastic-app.rules" "$ROOT/usr/lib/udev/rules.d/60-meshtastic-app.rules"
+install -Dm755 "$SRC/meshtastic-app" "$APPLAUNCH/bin/meshtastic-app"
+install -Dm644 "$SRC/meshtastic.desktop" "$APPLAUNCH/applications/meshtastic.desktop"
+install -d "$APPLAUNCH/share/images"
+rsvg-convert -w 128 -h 128 bin/org.meshtastic.meshtasticd.svg -o "$APPLAUNCH/share/images/meshtastic.png"
+
+# dpkg-shlibdeps insists on a source package layout.
+mkdir "$WORK/debian"
+printf 'Source: meshtastic-app\n\nPackage: meshtastic-app\nArchitecture: arm64\n' >"$WORK/debian/control"
+DEPENDS=$(cd "$WORK" && dpkg-shlibdeps -O root/usr/lib/meshtastic-app/meshtasticd | sed -n 's/^shlibs:Depends=//p')
+
+install -Dm755 "$SRC/postinst" "$ROOT/DEBIAN/postinst"
+echo /etc/meshtastic-app/config.yaml >"$ROOT/DEBIAN/conffiles"
+cat >"$ROOT/DEBIAN/control" <<EOF
+Package: meshtastic-app
+Version: $VERSION
+Architecture: arm64
+Section: APPLaunch
+Priority: optional
+Maintainer: Meshtastic <noreply@meshtastic.org>
+Depends: ${DEPENDS:+$DEPENDS, }python3, util-linux
+Description: Meshtastic node for the M5Stack CardputerZero
+ Runs a Meshtastic node with its colour interface on the built-in screen,
+ using the Cap LoRa-1262. Started from the CardputerZero launcher.
+EOF
+
+mkdir -p release
+OUT=release/meshtastic-app_${VERSION}-rev1_arm64.deb
+dpkg-deb --root-owner-group --build "$ROOT" "$OUT"
+echo "Built $OUT"

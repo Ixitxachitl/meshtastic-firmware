@@ -1,0 +1,54 @@
+name: Build CardputerZero app
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - native-windows-tft-maps-swipe
+    paths:
+      - .github/workflows/build_cardputer_zero.yml
+      - bin/build-cardputer-zero-deb.sh
+      - packaging/cardputer-zero/**
+      - variants/native/**
+      - src/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-deb:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    steps:
+      # Before checkout, which needs git for the submodules
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git g++ pkg-config python3-venv python3-protobuf python3-grpcio \
+            dpkg-dev librsvg2-bin libyaml-cpp-dev libjsoncpp-dev libgpiod-dev libbluetooth-dev \
+            libsdbus-c++-dev libusb-1.0-0-dev libi2c-dev libuv1-dev libssl-dev libsqlite3-dev
+
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install PlatformIO
+        run: |
+          python3 -m venv --system-site-packages /opt/pio
+          /opt/pio/bin/pip install platformio
+          echo /opt/pio/bin >> "$GITHUB_PATH"
+          git config --global --add safe.directory '*'
+
+      - name: Build package
+        run: bin/build-cardputer-zero-deb.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: meshtastic-app-cardputer-zero
+          path: release/meshtastic-app_*_arm64.deb
+          if-no-files-found: error

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Meshtastic
+Comment=Meshtastic node for the Cap LoRa-1262
+Exec=/usr/share/APPLaunch/bin/meshtastic-app
+Icon=share/images/meshtastic.png
+Terminal=false
