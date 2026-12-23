@@ -23,10 +23,10 @@ extern AmbientLightingThread *ambientLightingThread;
 #endif
 #endif
 
-#if !MESHTASTIC_EXCLUDE_RTTTL
+#if !MESHTASTIC_EXCLUDE_RTTTL && !defined(PORTDUINO_PULSE_AUDIO)
 #include <NonBlockingRtttl.h>
 #else
-// Noop class for portduino/STM32WL/ESP32C6 - none can drive PWM RTTTL playback.
+// Noop class for portduino/STM32WL/ESP32C6 - none can drive PWM RTTTL playback (SdlAudio plays its own).
 class rtttl
 {
   public:
