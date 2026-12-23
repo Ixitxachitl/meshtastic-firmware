@@ -21,6 +21,7 @@
 #include "LIS3DHSensor.h"
 #include "LSM6DS3Sensor.h"
 #include "LSM6DSOXSensor.h"
+#include "LinuxImuSensor.h"
 #include "MPU6050Sensor.h"
 #include "MotionSensor.h"
 #include "QMI8658Sensor.h"
@@ -54,6 +55,14 @@ class AccelerometerThread : public concurrency::OSThread
     explicit AccelerometerThread(ScanI2C::DeviceType type) : AccelerometerThread(ScanI2C::FoundDevice{type, accelerometer_found})
     {
     }
+
+#ifdef PORTDUINO_LINUX_IMU
+    // For a sensor the I2C scan cannot see
+    explicit AccelerometerThread(std::unique_ptr<MotionSensor> initialisedSensor)
+        : OSThread("Accelerometer"), sensor(std::move(initialisedSensor)), isInitialised(true)
+    {
+    }
+#endif
 
     void start()
     {

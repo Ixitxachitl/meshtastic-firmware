@@ -944,6 +944,13 @@ void setup()
     if (acc_info.type != ScanI2C::DeviceType::NONE) {
         accelerometerThread = new AccelerometerThread(acc_info.type);
     }
+#ifdef PORTDUINO_LINUX_IMU
+    else {
+        auto linuxImu = std::unique_ptr<MotionSensor>(new LinuxImuSensor());
+        if (linuxImu->init())
+            accelerometerThread = new AccelerometerThread(std::move(linuxImu));
+    }
+#endif
 #endif
 #if !MESHTASTIC_EXCLUDE_MAGNETOMETER
     if (mag_info.type != ScanI2C::DeviceType::NONE) {
