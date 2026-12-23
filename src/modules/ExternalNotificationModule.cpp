@@ -272,7 +272,7 @@ int32_t ExternalNotificationModule::runOnce()
         }
 #endif
 
-#if defined(USE_SDL_AUDIO)
+#if defined(USE_SDL_AUDIO) && !MESHTASTIC_EXCLUDE_RTTTL
         // Native (PC) builds have no PWM/i2s buzzer; play the ringtone through host audio.
         if (canBuzz() && buzzerShouldAlert) {
             if (!portduino_audio::isPlaying() && isNagging && (nagCycleCutoff >= millis())) {
