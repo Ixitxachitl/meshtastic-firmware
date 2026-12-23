@@ -25,6 +25,13 @@ Input:
   KeyboardLayout: cardputer-zero
   KeyboardGrab: false # the launcher needs to see a long press on Home
 
+Webserver:
+  Port: 9443 # https://<address>:9443 while the app runs
+  RootPath: /usr/share/meshtastic-app/web
+  # In the app's data folder, made on first start
+  SSLKey: ssl/private_key.pem
+  SSLCert: ssl/certificate.pem
+
 Logging:
   LogLevel: info
 

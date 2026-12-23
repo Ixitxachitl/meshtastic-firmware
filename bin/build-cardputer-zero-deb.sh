@@ -12,9 +12,9 @@ if [[ $ARCH != arm64 ]]; then
 	echo "The CardputerZero needs an arm64 build, but this machine is $ARCH." >&2
 	exit 1
 fi
-for tool in pio rsvg-convert dpkg-shlibdeps; do
+for tool in pio rsvg-convert dpkg-shlibdeps curl; do
 	command -v "$tool" >/dev/null || {
-		echo "Missing $tool (needs platformio, librsvg2-bin and dpkg-dev)." >&2
+		echo "Missing $tool (needs platformio, librsvg2-bin, dpkg-dev and curl)." >&2
 		exit 1
 	}
 done
@@ -35,6 +35,12 @@ install -Dm644 "$SRC/meshtastic.desktop" "$APPLAUNCH/applications/meshtastic.des
 install -d "$APPLAUNCH/share/images"
 rsvg-convert -w 128 -h 128 bin/org.meshtastic.meshtasticd.svg -o "$APPLAUNCH/share/images/meshtastic.png"
 
+WEB=$ROOT/usr/share/meshtastic-app/web
+install -d "$WEB"
+curl -fsSL --retry 5 --retry-all-errors "https://github.com/meshtastic/web/releases/download/v$(cat bin/web.version)/build.tar" -o "$WORK/web.tar"
+tar -xf "$WORK/web.tar" -C "$WEB" --no-same-owner
+gunzip -r "$WEB"
+
 # dpkg-shlibdeps insists on a source package layout.
 mkdir "$WORK/debian"
 printf 'Source: meshtastic-app\n\nPackage: meshtastic-app\nArchitecture: arm64\n' >"$WORK/debian/control"
@@ -50,6 +56,7 @@ Section: APPLaunch
 Priority: optional
 Maintainer: Meshtastic <noreply@meshtastic.org>
 Depends: ${DEPENDS:+$DEPENDS, }ca-certificates, python3, util-linux
+Recommends: avahi-daemon
 Description: Meshtastic node for the M5Stack CardputerZero
  Runs a Meshtastic node with its colour interface on the built-in screen,
  using the Cap LoRa-1262. Started from the CardputerZero launcher.

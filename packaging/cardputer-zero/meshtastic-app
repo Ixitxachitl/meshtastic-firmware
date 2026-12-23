@@ -3,6 +3,9 @@
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/meshtastic-app"
 mkdir -p "$data_dir" || exit 1
 exec >"$data_dir/app.log" 2>&1
+# config.yaml names the web certificate relative to here
+cd "$data_dir" || exit 1
+mkdir -p -m 700 ssl
 
 leds=/sys/class/leds
 ui_lock=/usr/share/APPLaunch/bin/ui_lock.py
