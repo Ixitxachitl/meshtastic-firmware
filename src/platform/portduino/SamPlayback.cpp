@@ -5,7 +5,6 @@
 #include "SdlAudio.h"
 #include "audio/sam/ESP8266SAM.h"
 #include <atomic>
-#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -33,13 +32,33 @@ class VectorSink : public SamAudioOut
 
 std::atomic<bool> g_speaking{false};
 
+// SAM loops forever or says nothing when a text makes more phonemes than its buffers hold, so it gets a phrase at a time.
+constexpr size_t kMaxPhrase = 60;
+
+// Takes the next phrase off text: up to a sentence end, else a space, else cut at the limit.
+std::string nextPhrase(std::string &text)
+{
+    size_t n = text.size();
+    if (n > kMaxPhrase) {
+        n = text.find_last_of(".,;:?!\n", kMaxPhrase - 1);
+        if (n == std::string::npos)
+            n = text.find_last_of(' ', kMaxPhrase - 1);
+        n = n == std::string::npos ? kMaxPhrase : n + 1;
+    }
+    std::string phrase = text.substr(0, n);
+    text.erase(0, n);
+    return phrase;
+}
+
 void renderAndQueue(std::string text)
 {
-    VectorSink sink;
-    ESP8266SAM sam;
-    sam.Say(&sink, text.c_str());
-    if (!sink.samples.empty())
-        queuePcm(sink.samples.data(), sink.samples.size());
+    while (!text.empty()) {
+        VectorSink sink;
+        ESP8266SAM sam;
+        sam.Say(&sink, nextPhrase(text).c_str());
+        if (!sink.samples.empty())
+            queuePcm(sink.samples.data(), sink.samples.size());
+    }
     g_speaking.store(false, std::memory_order_release);
 }
 } // namespace
@@ -53,14 +72,7 @@ void readAloud(const char *text)
     if (!g_speaking.compare_exchange_strong(expected, true))
         return; // previous utterance still rendering
 
-    // SAM refuses anything longer than one page outright; truncate rather than say nothing.
-    char truncated[256];
-    strncpy(truncated, text, sizeof(truncated) - 1);
-    truncated[sizeof(truncated) - 1] = '\0';
-    if (strlen(truncated) > 254)
-        truncated[254] = '\0';
-
-    std::thread(renderAndQueue, std::string(truncated)).detach();
+    std::thread(renderAndQueue, std::string(text)).detach();
 }
 
 } // namespace portduino_audio

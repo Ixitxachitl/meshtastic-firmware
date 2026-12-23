@@ -2,7 +2,10 @@
 
 #if defined(USE_SDL_AUDIO)
 
-#if __has_include(<SDL2/SDL.h>)
+#if defined(PORTDUINO_PULSE_AUDIO)
+#include "PulseAudio.h"
+#include <mutex>
+#elif __has_include(<SDL2/SDL.h>)
 #include <SDL2/SDL.h>
 #elif __has_include(<SDL.h>)
 #include <SDL.h>
@@ -27,6 +30,29 @@ constexpr int kSampleRate = 22050;
 constexpr int16_t kAmplitude = 6000; // well below full scale; raw square waves are harsh
 constexpr int kFadeSamples = 96;     // ~2ms linear attack/release to soften clicks
 
+#if defined(PORTDUINO_PULSE_AUDIO)
+std::mutex g_mutex;
+
+bool ensureInit()
+{
+    return true; // the player connects when there is something to play
+}
+
+void lockQueue()
+{
+    g_mutex.lock();
+}
+
+void unlockQueue()
+{
+    g_mutex.unlock();
+}
+
+void pushSamples(const int16_t *samples, size_t count)
+{
+    pulse::queue(samples, count, kSampleRate);
+}
+#else
 SDL_AudioDeviceID g_dev = 0;
 bool g_initFailed = false;
 SDL_mutex *g_mutex = nullptr;
@@ -64,6 +90,22 @@ bool ensureInit()
     return true;
 }
 
+void lockQueue()
+{
+    SDL_LockMutex(g_mutex);
+}
+
+void unlockQueue()
+{
+    SDL_UnlockMutex(g_mutex);
+}
+
+void pushSamples(const int16_t *samples, size_t count)
+{
+    SDL_QueueAudio(g_dev, samples, (Uint32)(count * sizeof(int16_t)));
+}
+#endif
+
 // Render a square wave (or silence) and queue it for playback.
 void queueTone(int freqHz, int durationMs)
 {
@@ -89,7 +131,7 @@ void queueTone(int freqHz, int durationMs)
             buf[(size_t)i] = (int16_t)v;
         }
     }
-    SDL_QueueAudio(g_dev, buf.data(), (Uint32)((size_t)count * sizeof(int16_t)));
+    pushSamples(buf.data(), buf.size());
 }
 
 // Frequency of a note (index 0..11 within an octave starting at C; <0 => rest).
@@ -108,18 +150,18 @@ void tone(uint16_t freqHz, uint16_t durationMs)
 {
     if (!ensureInit())
         return;
-    SDL_LockMutex(g_mutex);
+    lockQueue();
     queueTone(freqHz, durationMs);
-    SDL_UnlockMutex(g_mutex);
+    unlockQueue();
 }
 
 void queuePcm(const int16_t *samples, size_t count)
 {
     if (!samples || !count || !ensureInit())
         return;
-    SDL_LockMutex(g_mutex);
-    SDL_QueueAudio(g_dev, samples, (Uint32)(count * sizeof(int16_t)));
-    SDL_UnlockMutex(g_mutex);
+    lockQueue();
+    pushSamples(samples, count);
+    unlockQueue();
 }
 
 void beginRtttl(const char *song)
@@ -164,7 +206,7 @@ void beginRtttl(const char *song)
 
     const double wholeMs = (60000.0 / bpm) * 4.0; // whole note = 4 beats
 
-    SDL_LockMutex(g_mutex);
+    lockQueue();
     while (p < s.size()) {
         while (p < s.size() && (s[p] == ' ' || s[p] == ','))
             ++p;
@@ -180,14 +222,30 @@ void beginRtttl(const char *song)
         int noteIdx = -1;
         if (p < s.size()) {
             switch (std::tolower((unsigned char)s[p])) {
-            case 'c': noteIdx = 0; break;
-            case 'd': noteIdx = 2; break;
-            case 'e': noteIdx = 4; break;
-            case 'f': noteIdx = 5; break;
-            case 'g': noteIdx = 7; break;
-            case 'a': noteIdx = 9; break;
-            case 'b': noteIdx = 11; break;
-            default: noteIdx = -1; break; // 'p' pause or unknown
+            case 'c':
+                noteIdx = 0;
+                break;
+            case 'd':
+                noteIdx = 2;
+                break;
+            case 'e':
+                noteIdx = 4;
+                break;
+            case 'f':
+                noteIdx = 5;
+                break;
+            case 'g':
+                noteIdx = 7;
+                break;
+            case 'a':
+                noteIdx = 9;
+                break;
+            case 'b':
+                noteIdx = 11;
+                break;
+            default:
+                noteIdx = -1;
+                break; // 'p' pause or unknown
             }
             ++p;
         }
@@ -214,20 +272,28 @@ void beginRtttl(const char *song)
             noteMs *= 1.5;
         queueTone(noteFreq(noteIdx, oct), (int)(noteMs + 0.5));
     }
-    SDL_UnlockMutex(g_mutex);
+    unlockQueue();
 }
 
 bool isPlaying()
 {
+#if defined(PORTDUINO_PULSE_AUDIO)
+    return pulse::busy();
+#else
     if (!g_dev)
         return false;
     return SDL_GetQueuedAudioSize(g_dev) > 0;
+#endif
 }
 
 void stop()
 {
+#if defined(PORTDUINO_PULSE_AUDIO)
+    pulse::clear();
+#else
     if (g_dev)
         SDL_ClearQueuedAudio(g_dev);
+#endif
 }
 
 } // namespace portduino_audio

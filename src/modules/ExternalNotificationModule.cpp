@@ -150,6 +150,9 @@ int32_t ExternalNotificationModule::runOnce()
 #if defined(SENSECAP_INDICATOR)
         isRtttlPlaying = isRtttlPlaying || indicatorBuzzer.isPlaying();
 #endif
+#if defined(USE_SDL_AUDIO)
+        isRtttlPlaying = isRtttlPlaying || portduino_audio::isPlaying();
+#endif
         // isNagging is the armed flag; nagCycleCutoff is only a deadline while it is set, so
         // short-circuit before the comparison. `millis() + durationMs` can land on any value.
         const bool nagWindowExpired = !isNagging || Throttle::deadlinePassed(nagCycleCutoff);
@@ -606,6 +609,11 @@ void ExternalNotificationModule::triggerBuzzerOutput()
     // panel's red MSB - silent buzzer, and every white on the screen turns pale blue.
     indicatorBuzzer.beginRtttl(rtttlConfig.ringtone, strlen(rtttlConfig.ringtone));
     return;
+#endif
+#if defined(USE_SDL_AUDIO) && !MESHTASTIC_EXCLUDE_RTTTL
+    // Start here, not in runOnce(), so it plays once even with no nag time set (see the I2C buzzer below)
+    portduino_audio::stop();
+    portduino_audio::beginRtttl(rtttlConfig.ringtone);
 #endif
     if (moduleConfig.external_notification.use_i2s_as_buzzer) {
 #if defined(HAS_I2S) && !MESHTASTIC_EXCLUDE_RTTTL

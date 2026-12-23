@@ -1664,6 +1664,12 @@ void NodeDB::installDefaultModuleConfig()
     moduleConfig.external_notification.alert_message_buzzer = true;
 #endif // HAS_I2S
 
+#ifdef CARDPUTER_ZERO
+    // Ringtone through the built-in speaker
+    moduleConfig.external_notification.enabled = true;
+    moduleConfig.external_notification.alert_message_buzzer = true;
+#endif // CARDPUTER_ZERO
+
 #if HAS_LIBNOTIFY
     // meshtasticd has no buzzer or LED to drive, but the module is what raises desktop
     // notifications (ExternalNotificationModule::portduinoNotify), so default it on. Gated on

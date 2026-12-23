@@ -2675,6 +2675,19 @@ void menuHandler::BuzzerModeMenu()
     bannerOptions.optionsCount = 5;
     bannerOptions.bannerCallback = [](int selected) -> void {
         config.device.buzzer_mode = (meshtastic_Config_DeviceConfig_BuzzerMode)selected;
+#if defined(USE_SDL_AUDIO)
+        // Host builds start with message alerts off, so choosing a mode that includes them turns them on
+        auto &extNotify = moduleConfig.external_notification;
+        if (externalNotificationModule && externalNotificationModule->canBuzz() &&
+            !(extNotify.enabled && extNotify.alert_message_buzzer)) {
+            const bool needsReboot = !extNotify.enabled;
+            extNotify.enabled = extNotify.alert_message_buzzer = true;
+            service->reloadConfig(SEGMENT_CONFIG | SEGMENT_MODULECONFIG);
+            if (needsReboot)
+                rebootAtMsec = Time::timerEndsAtMillis(DEFAULT_REBOOT_SECONDS * 1000);
+            return;
+        }
+#endif
         service->reloadConfig(SEGMENT_CONFIG);
     };
     bannerOptions.InitialSelected = config.device.buzzer_mode;

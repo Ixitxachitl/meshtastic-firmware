@@ -2,7 +2,8 @@
 // SDL-backed audio for the portduino native builds. The real buzzer path (Arduino
 // tone()/noTone() driving config.device.buzzer_gpio, and the rtttl PWM player) produces
 // no sound on a PC, so these helpers synthesize square-wave tones straight to the host
-// audio device instead. Enabled with -D USE_SDL_AUDIO on the SDL-linked native env(s).
+// audio device instead. Enabled with -D USE_SDL_AUDIO on the SDL-linked native env(s); adding
+// -D PORTDUINO_PULSE_AUDIO plays through PulseAudio/PipeWire instead, without needing SDL.
 //
 // All functions are thread-safe and lazily open the audio device on first use, so callers
 // don't have to worry about init ordering. Playback is non-blocking: tones are queued and

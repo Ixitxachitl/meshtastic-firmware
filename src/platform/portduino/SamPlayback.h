@@ -1,9 +1,8 @@
 #pragma once
 // Native/portduino speech. Unlike the ESP32 I2S path (AudioThread/SamPcm), there is no DMA
-// deadline to feed: a spoken message is short, so this renders the whole utterance into one
-// buffer on a background thread and hands it to SdlAudio's queue in a single shot, rather
-// than porting the ring-buffer/FreeRTOS-task machinery that exists to bound memory on
-// boards without PSRAM.
+// deadline to feed: a background thread renders the text a phrase at a time into SdlAudio's
+// queue, rather than porting the ring-buffer/FreeRTOS-task machinery that exists to bound
+// memory on boards without PSRAM.
 #if defined(USE_SDL_AUDIO) && defined(MESHTASTIC_ENABLE_TTS)
 namespace portduino_audio
 {
