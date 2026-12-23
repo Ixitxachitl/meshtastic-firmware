@@ -9,7 +9,11 @@
 #define USERPREFS_OEM_TEXT "Ixitxachitl Build"
 #define USERPREFS_OEM_FONT_SIZE 1
 #define USERPREFS_OEM_IMAGE_SCALE 1
+#ifdef CARDPUTER_ZERO
+#include "oem_splash_320x170.h"
+#else
 #include "graphics/img/oem_splash_landscape.h"
+#endif
 
 #define HAS_GPS 1
 #define MAX_RX_TOPHONE portduino_config.maxtophone

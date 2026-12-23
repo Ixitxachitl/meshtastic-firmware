@@ -1069,6 +1069,10 @@ void setup()
     if (sensor_detected == false) {
 #endif
         if (HAS_GPS) {
+#ifdef PORTDUINO_ENABLE_CONFIGURED_GPS
+            if (portduino_config.has_gps && config.position.gps_mode == meshtastic_Config_PositionConfig_GpsMode_NOT_PRESENT)
+                config.position.gps_mode = meshtastic_Config_PositionConfig_GpsMode_ENABLED;
+#endif
             if (config.position.gps_mode != meshtastic_Config_PositionConfig_GpsMode_NOT_PRESENT) {
                 gps = GPS::createGps();
                 if (gps) {

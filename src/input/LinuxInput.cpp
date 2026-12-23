@@ -18,6 +18,34 @@
 
 // Inspired by https://github.com/librerpi/rpi-tools/blob/master/keyboard-proxy/main.c which is GPL-v2
 
+// The CardputerZero's Sym layer reuses unrelated key codes, listed in its tca8418_keypad_m5stack_keymap.map
+static char cardputerZeroSymbol(unsigned int code)
+{
+    static const std::map<unsigned int, char> symbols{
+        {26, '!'},  {27, '@'}, {39, '#'}, {40, '$'}, {41, '%'},  {43, '^'}, {51, '&'}, {52, '*'}, {53, '('}, {94, ')'}, {55, '~'},
+        {69, '`'},  {70, '_'}, {71, '-'}, {72, '+'}, {73, '='},  {74, '['}, {75, ']'}, {76, '{'}, {77, '}'}, {79, ';'}, {80, ':'},
+        {81, '\''}, {82, '"'}, {83, '<'}, {85, '>'}, {86, '\\'}, {89, '|'}, {90, ','}, {91, '.'}, {92, '/'}, {93, '?'}};
+    const auto it = symbols.find(code);
+    return it == symbols.end() ? 0 : it->second;
+}
+
+// Outside text entry, the CardputerZero letters that carry arrow legends act as arrows without Fn
+static unsigned int cardputerZeroArrow(unsigned int code)
+{
+    switch (code) {
+    case KEY_F:
+        return KEY_UP;
+    case KEY_X:
+        return KEY_DOWN;
+    case KEY_Z:
+        return KEY_LEFT;
+    case KEY_C:
+        return KEY_RIGHT;
+    default:
+        return code;
+    }
+}
+
 LinuxInput::LinuxInput(const char *name) : concurrency::OSThread(name)
 {
     this->_originName = name;
@@ -41,13 +69,17 @@ int32_t LinuxInput::runOnce()
     if (firstTime) {
         if (portduino_config.keyboardDevice == "")
             return disable();
-        fd = open(portduino_config.keyboardDevice.c_str(), O_RDWR | O_CLOEXEC);
-        if (fd < 0)
+        fd = open(portduino_config.keyboardDevice.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            LOG_ERROR("Can't open keyboard %s: %s", portduino_config.keyboardDevice.c_str(), strerror(errno));
             return disable();
+        }
         if (portduino_config.keyboardGrab) {
             ret = ioctl(fd, EVIOCGRAB, (void *)1);
-            if (ret != 0)
+            if (ret != 0) {
+                LOG_ERROR("Can't grab keyboard %s: %s", portduino_config.keyboardDevice.c_str(), strerror(errno));
                 return disable();
+            }
         }
 
         epollfd = epoll_create1(EPOLL_CLOEXEC);
@@ -59,6 +91,7 @@ int32_t LinuxInput::runOnce()
             perror("unable to epoll add");
             return disable();
         }
+        LOG_INFO("Keyboard %s opened", portduino_config.keyboardDevice.c_str());
         kb_found = true;
         // This is the first time the OSThread library has called this function, so do port setup
         firstTime = 0;
@@ -93,6 +126,12 @@ int32_t LinuxInput::runOnce()
 
             if (type == EV_KEY) {
                 uint8_t mod = 0;
+                char symbol = 0;
+                if (portduino_config.keyboardLayout == "cardputer-zero") {
+                    symbol = cardputerZeroSymbol(code);
+                    if (inputBroker && inputBroker->menuMode)
+                        code = cardputerZeroArrow(code);
+                }
 
                 switch (code) {
                 case KEY_LEFTCTRL:
@@ -169,7 +208,10 @@ int32_t LinuxInput::runOnce()
                         system("poweroff");
                         break;
                     default: // all other keys
-                        if (keymap[code]) {
+                        if (symbol) {
+                            e.inputEvent = INPUT_BROKER_ANYKEY;
+                            e.kbchar = symbol;
+                        } else if (keymap[code]) {
                             e.inputEvent = INPUT_BROKER_ANYKEY;
                             e.kbchar = keymap[code];
                         }
@@ -184,8 +226,8 @@ int32_t LinuxInput::runOnce()
                 report[0] = modifiers;
             }
             if (e.inputEvent != INPUT_BROKER_NONE) {
-                if (e.inputEvent == INPUT_BROKER_ANYKEY && (modifiers && 0x22))
-                    e.kbchar = uppers[e.kbchar]; // doesn't get punctuation. Meh.
+                if (e.inputEvent == INPUT_BROKER_ANYKEY && (modifiers & 0x22) && uppers.count(e.kbchar))
+                    e.kbchar = uppers[e.kbchar];
                 this->notifyObservers(&e);
             }
         }

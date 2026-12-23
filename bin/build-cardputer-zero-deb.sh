@@ -21,7 +21,8 @@ done
 
 pio run -e "$PIO_ENV"
 
-VERSION=$(bin/buildinfo.py long)
+# Dated, so apt sees each build as newer than the last
+VERSION=$(bin/buildinfo.py short).git$(TZ=UTC git log -1 --date=format-local:%Y%m%d%H%M%S --format=%cd).$(git rev-parse --short=7 HEAD)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 ROOT=$WORK/root
@@ -29,7 +30,6 @@ APPLAUNCH=$ROOT/usr/share/APPLaunch
 
 install -Dm755 -s ".pio/build/$PIO_ENV/meshtasticd" "$ROOT/usr/lib/meshtastic-app/meshtasticd"
 install -Dm644 "$SRC/config.yaml" "$ROOT/etc/meshtastic-app/config.yaml"
-install -Dm644 "$SRC/60-meshtastic-app.rules" "$ROOT/usr/lib/udev/rules.d/60-meshtastic-app.rules"
 install -Dm755 "$SRC/meshtastic-app" "$APPLAUNCH/bin/meshtastic-app"
 install -Dm644 "$SRC/meshtastic.desktop" "$APPLAUNCH/applications/meshtastic.desktop"
 install -d "$APPLAUNCH/share/images"
@@ -40,7 +40,7 @@ mkdir "$WORK/debian"
 printf 'Source: meshtastic-app\n\nPackage: meshtastic-app\nArchitecture: arm64\n' >"$WORK/debian/control"
 DEPENDS=$(cd "$WORK" && dpkg-shlibdeps -O root/usr/lib/meshtastic-app/meshtasticd | sed -n 's/^shlibs:Depends=//p')
 
-install -Dm755 "$SRC/postinst" "$ROOT/DEBIAN/postinst"
+install -d "$ROOT/DEBIAN"
 echo /etc/meshtastic-app/config.yaml >"$ROOT/DEBIAN/conffiles"
 cat >"$ROOT/DEBIAN/control" <<EOF
 Package: meshtastic-app

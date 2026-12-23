@@ -226,6 +226,8 @@ Input:
 #  KeyboardDevice: /dev/input/by-id/usb-_Raspberry_Pi_Internal_Keyboard-event-kbd
 ### Take the keyboard exclusively (default). Set false to let other programs see its keys too.
 #  KeyboardGrab: false
+### Built-in keyboard of the M5Stack CardputerZero: its Sym characters, and F/X/Z/C as arrows outside text entry.
+#  KeyboardLayout: cardputer-zero
 
 ### Configure device for USB gamepad/joystick input (evdev). The D-pad drives
 ### Up/Down/Left/Right; buttons are mapped below. Find button codes with `evtest`.

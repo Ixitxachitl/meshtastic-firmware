@@ -343,7 +343,8 @@ extern struct portduino_config_struct {
 
     // Input
     std::string keyboardDevice = "";
-    bool keyboardGrab = true; // take the keyboard exclusively, hiding its keys from other programs
+    bool keyboardGrab = true;        // take the keyboard exclusively, hiding its keys from other programs
+    std::string keyboardLayout = ""; // "cardputer-zero", or empty for a standard keyboard
     std::string pointerDevice = "";
     std::string joystickDevice = "";
     // Joystick/gamepad button map: evdev button code -> lowercase action name
@@ -705,6 +706,8 @@ extern struct portduino_config_struct {
             out << YAML::Key << "KeyboardDevice" << YAML::Value << keyboardDevice;
         if (!keyboardGrab)
             out << YAML::Key << "KeyboardGrab" << YAML::Value << keyboardGrab;
+        if (keyboardLayout != "")
+            out << YAML::Key << "KeyboardLayout" << YAML::Value << keyboardLayout;
         if (pointerDevice != "")
             out << YAML::Key << "PointerDevice" << YAML::Value << pointerDevice;
         if (joystickDevice != "")
