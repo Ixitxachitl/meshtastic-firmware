@@ -7,6 +7,8 @@
 #include <climits>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
+#include <fstream>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -123,6 +125,32 @@ void Panel_linuxfb::flush()
             }
         }
     }
+}
+
+void Panel_linuxfb::setBrightness(uint8_t brightness)
+{
+    std::error_code error;
+    const std::filesystem::directory_iterator device(_backlight_root, error);
+    if (error || device == std::filesystem::directory_iterator())
+        return; // no backlight to control, such as HDMI
+
+    const std::filesystem::path dir = device->path();
+    int level = 0;
+    std::ifstream(dir / "brightness") >> level;
+    if ((level > 0) == (brightness > 0))
+        return;
+
+    if (brightness == 0) {
+        _backlight_level = level;
+    } else if (_backlight_level == 0) { // it was already off when we started
+        int maximum = 0;
+        std::ifstream(dir / "max_brightness") >> maximum;
+        _backlight_level = std::max(1, maximum * 3 / 4);
+    }
+    std::ofstream file(dir / "brightness");
+    file << (brightness ? _backlight_level : 0) << std::endl;
+    if (!file)
+        LOG_ERROR("Can't set %s/brightness: %s", dir.c_str(), strerror(errno));
 }
 
 } // namespace v1

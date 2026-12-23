@@ -20,10 +20,19 @@ set_led() {
 	echo "$2" >"$leds/$1/brightness" || echo "Can't set $1 to $2; check permissions on $leds/$1/brightness"
 }
 
+backlight=/sys/class/backlight/backlight/brightness
+backlight_level=$(cat "$backlight" 2>/dev/null)
+# The app may close with its screen off, and the launcher would come back dark.
+restore_backlight() {
+	if [[ $(cat "$backlight" 2>/dev/null) == 0 && ${backlight_level:-0} != 0 ]]; then
+		echo "$backlight_level" >"$backlight"
+	fi
+}
+
 pid=
 # The launcher closes apps with SIGINT, but meshtasticd saves its state on SIGTERM.
 trap '[[ -n $pid ]] && kill -TERM "$pid" 2>/dev/null' INT TERM
-trap 'set_led ext_5v_out 0' EXIT
+trap 'set_led ext_5v_out 0; restore_backlight' EXIT
 
 set_led ext_usb_gpio_fun 0 # GPIO23/26 to the cap
 set_led ext_5v_out 1       # power the cap
