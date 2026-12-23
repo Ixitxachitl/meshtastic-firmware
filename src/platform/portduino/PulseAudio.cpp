@@ -21,9 +21,12 @@ namespace
 {
 using Clock = std::chrono::steady_clock;
 
-constexpr uint32_t kBufferMs = 100;                  // held by the server, so also how long clear() can take to be heard
-constexpr uint32_t kWriteMs = 25;                    // written at a time, between looks at clear()
-constexpr auto kIdleClose = std::chrono::seconds(3); // an open stream keeps the amplifier powered
+constexpr uint32_t kBufferMs = 60;            // held by the server, so also the delay before a sound is heard
+constexpr uint32_t kWriteMs = 10;             // written at a time, between looks at the queue
+constexpr uint32_t kLeadInMs = 80;            // silence while the amplifier wakes, which would swallow a short beep
+constexpr uint32_t kHeardMs = kBufferMs + 20; // silence written after a sound by the time it has been heard
+// Silence keeps the stream running this long after a sound: stopping it cuts the end off short beeps.
+constexpr uint32_t kIdleCloseMs = 5000;
 constexpr auto kRetryAfter = std::chrono::seconds(5);
 constexpr auto kExitWait = std::chrono::seconds(1); // long enough for the shutdown melody
 
@@ -51,6 +54,7 @@ class Player
         rate = sampleRate;
         pending.insert(pending.end(), samples, samples + count);
         playing = true;
+        silentMs = 0;
         changed.notify_all();
     }
 
@@ -73,24 +77,22 @@ class Player
     {
         std::unique_lock<std::mutex> lock(mutex);
         while (true) {
-            if (!playing) {
-                const auto wanted = [this] { return playing; };
-                if (!stream) {
-                    changed.wait(lock, wanted);
-                } else if (!changed.wait_for(lock, kIdleClose, wanted)) {
-                    lock.unlock();
-                    close();
-                    lock.lock();
-                }
-                continue;
-            }
+            if (!stream)
+                changed.wait(lock, [this] { return playing; });
 
             const bool flushNow = flush;
             flush = false;
             const uint32_t sampleRate = rate;
-            const size_t n = std::min<size_t>(pending.size(), sampleRate * kWriteMs / 1000);
-            const std::vector<int16_t> chunk(pending.begin(), pending.begin() + n);
-            pending.erase(pending.begin(), pending.begin() + n);
+            const size_t frames = sampleRate * kWriteMs / 1000;
+            std::vector<int16_t> chunk;
+            // A new stream has its lead-in to play before anything queued
+            if (stream && !flushNow) {
+                const size_t n = std::min(pending.size(), frames);
+                chunk.assign(pending.begin(), pending.begin() + n);
+                pending.erase(pending.begin(), pending.begin() + n);
+            }
+            silentMs = chunk.empty() ? silentMs + kWriteMs : 0;
+            chunk.resize(frames, 0);
 
             lock.unlock();
             const bool ok = play(chunk, flushNow, sampleRate);
@@ -100,21 +102,24 @@ class Player
                 pending.clear();
                 retryAt = Clock::now() + kRetryAfter;
             }
-            // An empty chunk means the drain is over; anything queued during it goes round again.
-            if (!ok || (chunk.empty() && pending.empty())) {
+            if (!ok || (playing && pending.empty() && (flushNow || silentMs >= kHeardMs))) {
                 playing = flush = false;
                 changed.notify_all();
+            }
+            if (stream && !playing && silentMs >= kIdleCloseMs) {
+                lock.unlock();
+                close();
+                lock.lock();
             }
         }
     }
 
-    // Writes the chunk, or with nothing left to write waits until all of it has been heard.
+    // Waits while the server's buffer is full, which is what paces the loop.
     bool play(const std::vector<int16_t> &chunk, bool flushFirst, uint32_t sampleRate)
     {
         int error = 0;
+        bool ok = true;
         if (!stream) {
-            if (chunk.empty())
-                return true;
             const pa_sample_spec spec = {PA_SAMPLE_S16NE, sampleRate, 1};
             pa_buffer_attr buffer;
             buffer.maxlength = buffer.prebuf = buffer.minreq = buffer.fragsize = (uint32_t)-1;
@@ -124,13 +129,12 @@ class Player
                 LOG_WARN("Sound: can't reach the sound server: %s", pa_strerror(error));
                 return false;
             }
+            const std::vector<int16_t> leadIn(sampleRate * kLeadInMs / 1000, 0);
+            ok = pa_simple_write(stream, leadIn.data(), leadIn.size() * sizeof(int16_t), &error) == 0;
+        } else if (flushFirst) {
+            ok = pa_simple_flush(stream, &error) == 0;
         }
-
-        bool ok = !flushFirst || pa_simple_flush(stream, &error) == 0;
-        if (ok && !chunk.empty())
-            ok = pa_simple_write(stream, chunk.data(), chunk.size() * sizeof(int16_t), &error) == 0;
-        else if (ok)
-            ok = pa_simple_drain(stream, &error) == 0; // also what starts a sound shorter than the buffer
+        ok = ok && pa_simple_write(stream, chunk.data(), chunk.size() * sizeof(int16_t), &error) == 0;
         if (!ok) {
             LOG_WARN("Sound: playback failed: %s", pa_strerror(error));
             close();
@@ -155,7 +159,8 @@ class Player
     std::condition_variable changed;
     std::deque<int16_t> pending;
     uint32_t rate = 0;
-    bool playing = false; // something is queued, being written or not yet heard
+    uint32_t silentMs = 0; // written since the last sound
+    bool playing = false;  // something is queued or not yet heard
     bool flush = false;
     bool exiting = false;
     Clock::time_point retryAt{};
