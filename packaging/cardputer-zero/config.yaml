@@ -14,6 +14,9 @@ GPS:
   # Enable GPS in the saved Position settings to use this UART.
   SerialPath: /dev/serial0
 
+I2C:
+  I2CDevice: /dev/i2c-1 # sensors on the cap's Grove port
+
 Display:
   Panel: FB
   Width: 320
