@@ -70,7 +70,7 @@ void advanceWaypointAutoscroll(uint32_t signature)
         autoScrollMark = now;
         autoScrollTick = now;
     }
-#ifdef USE_EINK
+#if BASEUI_EINK_LAYOUT
     autoScrollY = 0.0f; // a partial refresh per frame is not worth a moving list
 #else
     const float delta = (now - autoScrollTick) / 400.0f;

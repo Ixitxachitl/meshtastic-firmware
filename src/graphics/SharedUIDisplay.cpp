@@ -460,7 +460,7 @@ void drawCommonHeader(OLEDDisplay *display, int16_t x, int16_t y, const char *ti
 
     uint32_t now = millis();
 
-#ifndef USE_EINK
+#if !BASEUI_EINK_LAYOUT
     if (isCharging && now - lastBlinkShared > 500) {
         isBoltVisibleShared = !isBoltVisibleShared;
         lastBlinkShared = now;
@@ -549,7 +549,7 @@ void drawCommonHeader(OLEDDisplay *display, int16_t x, int16_t y, const char *ti
             }
             bx += 18 * s; // Icon + 2 pixels
         } else {
-#ifdef USE_EINK
+#if BASEUI_EINK_LAYOUT
             by += 2;
 #endif
             if (draw) {
@@ -588,7 +588,7 @@ void drawCommonHeader(OLEDDisplay *display, int16_t x, int16_t y, const char *ti
         }
         if (useHorizontalBattery)
             return 2 + 13 * s;
-#ifdef USE_EINK
+#if BASEUI_EINK_LAYOUT
         return 2 + 11 * s;
 #else
         return 11 * s;
@@ -695,7 +695,7 @@ void drawCommonHeader(OLEDDisplay *display, int16_t x, int16_t y, const char *ti
 
         bool showMail = false;
 
-#ifndef USE_EINK
+#if !BASEUI_EINK_LAYOUT
         if (hasUnreadMessage) {
             if (now - lastMailBlink > 500) {
                 isMailIconVisible = !isMailIconVisible;
@@ -795,7 +795,7 @@ void drawCommonHeader(OLEDDisplay *display, int16_t x, int16_t y, const char *ti
 #endif
         bool showMail = false;
 
-#ifndef USE_EINK
+#if !BASEUI_EINK_LAYOUT
         if (hasUnreadMessage) {
             if (now - lastMailBlink > 500) {
                 isMailIconVisible = !isMailIconVisible;
