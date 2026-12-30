@@ -22,7 +22,7 @@ class Snake : public Game
 
     const char *name() const override { return "Snake"; }
 
-    void start(uint32_t seed) override { game.reset(seed); }
+    void start(uint32_t seed) override;
     bool tick() override { return game.step(); }
     bool isPlaying() const override { return game.isPlaying(); }
     uint32_t score() const override { return game.score(); }
@@ -56,7 +56,7 @@ class Snake : public Game
     SnakeGame game;
     HighScoreTable<SnakeEntry> scores_{"/prefs/snake.dat", 0x534E454Bu, 2, "Snake"};
 
-    // Configure game.w_/h_ to fill the given display, choosing cellPx so the grid tiles the screen.
+    // Configure the grid to fill the given display inside its border.
     void setupGrid(OLEDDisplay *display);
 
 #if GAMES_ANNOUNCE_HIGH_SCORE

@@ -6,6 +6,7 @@
 #include "MeshService.h"
 #include "NodeDB.h"
 #include "buzz/buzz.h"
+#include "graphics/Screen.h"
 #include "graphics/ScreenFonts.h"
 #include "graphics/TFTColorRegions.h"
 #include "graphics/TFTPalette.h"
@@ -15,7 +16,43 @@
 #include <pb_decode.h>
 #include <pb_encode.h>
 
-static constexpr int16_t TETRIS_CELL_PX = 4;
+static constexpr int16_t TETRIS_CELL_PX = 4; // smallest cell
+
+// Text-driven panel widths, each with a 2 px margin to the well: a 7-digit score on the left, the
+// "NXT" / "HLD" labels on the right.
+static int16_t scorePanelW(OLEDDisplay *display)
+{
+    display->setFont(FONT_SMALL);
+    return static_cast<int16_t>(display->getStringWidth("0000000") + 2);
+}
+
+static int16_t previewPanelW(OLEDDisplay *display)
+{
+    display->setFont(FONT_SMALL);
+    const int16_t nxt = display->getStringWidth("NXT");
+    const int16_t hld = display->getStringWidth("HLD");
+    return static_cast<int16_t>((nxt > hld ? nxt : hld) + 2);
+}
+
+// Square cell size in pixels: fills the height with BOARD_ROWS, or smaller where the panels need the width
+// (start() then adds rows). 128x64 gives 4 px x 16 rows, 128x128 6 px x 20, 320x240 15 px x 16.
+static int16_t cellSize(OLEDDisplay *display)
+{
+    const int16_t byHeight = display->getHeight() / TetrisGame::BOARD_ROWS;
+    const int16_t byWidth = (display->getWidth() - scorePanelW(display) - previewPanelW(display)) / TetrisGame::BOARD_COLS;
+    const int16_t px = byHeight < byWidth ? byHeight : byWidth;
+    return px < TETRIS_CELL_PX ? TETRIS_CELL_PX : px;
+}
+
+// Left edge of the well: centred, or moved right as far as the score needs and the preview panel allows.
+static int16_t wellX(OLEDDisplay *display, int16_t boardW)
+{
+    const int16_t centred = (display->getWidth() - boardW) / 2;
+    const int16_t forScore = scorePanelW(display);
+    const int16_t forPreview = display->getWidth() - boardW - previewPanelW(display);
+    const int16_t wanted = forScore < forPreview ? forScore : forPreview;
+    return wanted > centred ? wanted : centred;
+}
 
 Tetris::Tetris()
 {
@@ -24,6 +61,9 @@ Tetris::Tetris()
 
 void Tetris::start(uint32_t seed)
 {
+    OLEDDisplay *display = screen ? screen->getDisplayDevice() : nullptr;
+    if (display)
+        game.setRows(display->getHeight() / cellSize(display));
     game.reset(seed);
     lockDelayActive = false;
     pendingLineClearChirp = false;
@@ -173,14 +213,11 @@ void Tetris::drawPlayfield(OLEDDisplay *display, int16_t x, int16_t y)
 {
     const int16_t dW = display->getWidth();
     const int16_t dH = display->getHeight();
-    // Scale cell size to fill the display height; side panels take whatever is left of the width.
-    const int16_t cellPx = static_cast<int16_t>(dH / TetrisGame::BOARD_ROWS);
-    const int16_t prevPx = static_cast<int16_t>(cellPx * 3 / TETRIS_CELL_PX); // 3 is base PREV_PX
-
+    const int16_t cellPx = cellSize(display);
     const int16_t boardW = static_cast<int16_t>(TetrisGame::BOARD_COLS * cellPx);
-    const int16_t boardH = static_cast<int16_t>(TetrisGame::BOARD_ROWS * cellPx);
-    const int16_t ox = x + (dW - boardW) / 2;
-    const int16_t oy = y;
+    const int16_t boardH = static_cast<int16_t>(game.rows() * cellPx);
+    const int16_t ox = x + wellX(display, boardW);
+    const int16_t oy = y + (dH > boardH ? dH - boardH : 0); // stands on the bottom of the display
 
     display->setColor(WHITE);
 
@@ -190,14 +227,14 @@ void Tetris::drawPlayfield(OLEDDisplay *display, int16_t x, int16_t y)
     display->drawLine(ox - 1, oy + boardH - 1, ox + boardW, oy + boardH - 1);
 
     auto drawCell = [&](int8_t col, int8_t row) {
-        if (col < 0 || row < 0 || col >= TetrisGame::BOARD_COLS || row >= TetrisGame::BOARD_ROWS)
+        if (col < 0 || row < 0 || col >= TetrisGame::BOARD_COLS || row >= game.rows())
             return;
         display->fillRect(ox + static_cast<int16_t>(col) * cellPx, oy + static_cast<int16_t>(row) * cellPx, cellPx - 1,
                           cellPx - 1);
     };
 
     // Locked cells.
-    for (uint8_t r = 0; r < TetrisGame::BOARD_ROWS; r++) {
+    for (uint8_t r = 0; r < game.rows(); r++) {
         for (uint8_t c = 0; c < TetrisGame::BOARD_COLS; c++) {
             if (game.board[r][c]) {
                 drawCell(static_cast<int8_t>(c), static_cast<int8_t>(r));
@@ -220,7 +257,7 @@ void Tetris::drawPlayfield(OLEDDisplay *display, int16_t x, int16_t y)
                     continue;
                 const int8_t gc = static_cast<int8_t>(cur.col + pc);
                 const int8_t gr = static_cast<int8_t>(ghostR + pr);
-                if (gc < 0 || gr < 0 || gc >= TetrisGame::BOARD_COLS || gr >= TetrisGame::BOARD_ROWS)
+                if (gc < 0 || gr < 0 || gc >= TetrisGame::BOARD_COLS || gr >= game.rows())
                     continue;
                 display->drawRect(ox + static_cast<int16_t>(gc) * cellPx, oy + static_cast<int16_t>(gr) * cellPx, cellPx - 1,
                                   cellPx - 1);
@@ -240,7 +277,7 @@ void Tetris::drawPlayfield(OLEDDisplay *display, int16_t x, int16_t y)
             const int8_t fr = static_cast<int8_t>(cur.row + pr);
             drawCell(fc, fr);
 #if GRAPHICS_TFT_COLORING_ENABLED
-            if (fc >= 0 && fr >= 0 && fc < TetrisGame::BOARD_COLS && fr < TetrisGame::BOARD_ROWS)
+            if (fc >= 0 && fr >= 0 && fc < TetrisGame::BOARD_COLS && fr < game.rows())
                 graphics::registerTFTColorRegionDirect(ox + static_cast<int16_t>(fc) * cellPx,
                                                        oy + static_cast<int16_t>(fr) * cellPx, cellPx - 1, cellPx - 1, curColor,
                                                        graphics::TFTPalette::Black);
@@ -252,17 +289,20 @@ void Tetris::drawPlayfield(OLEDDisplay *display, int16_t x, int16_t y)
     char buf[12];
     display->setFont(FONT_SMALL);
     display->setTextAlignment(TEXT_ALIGN_LEFT);
-    display->drawString(x + 2, y + 2, "SCR");
+    display->drawString(x + 1, y + 2, "SCR");
     snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(game.score()));
-    display->drawString(x + 2, y + 2 + FONT_HEIGHT_SMALL, buf);
-    display->drawString(x + 2, y + 2 + FONT_HEIGHT_SMALL * 2 + 2, "LVL");
+    display->drawString(x + 1, y + 2 + FONT_HEIGHT_SMALL, buf);
+    display->drawString(x + 1, y + 2 + FONT_HEIGHT_SMALL * 2 + 2, "LVL");
     snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(game.level()));
-    display->drawString(x + 2, y + 2 + FONT_HEIGHT_SMALL * 3 + 2, buf);
+    display->drawString(x + 1, y + 2 + FONT_HEIGHT_SMALL * 3 + 2, buf);
 
     // Right panel: NXT and HLD previews.
     const int16_t rpx = ox + boardW + 2;
-    const int16_t rpanelW = dW - rpx;
+    const int16_t rpanelW = x + dW - rpx;
     const int16_t rcx = rpx + rpanelW / 2;
+    // px per preview cell: 3/4 of a board cell, but the 4-cell box must fit the panel
+    const int16_t wantedPrevPx = static_cast<int16_t>(cellPx * 3 / 4);
+    const int16_t prevPx = wantedPrevPx < rpanelW / 4 ? wantedPrevPx : static_cast<int16_t>(rpanelW / 4);
     const int16_t previewW = static_cast<int16_t>(4 * prevPx);
     const int16_t previewX = rpx + (rpanelW - previewW) / 2;
 

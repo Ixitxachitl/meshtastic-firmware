@@ -19,12 +19,19 @@ int16_t ChirpyRunnerGame::pickGapSteps()
     return static_cast<int16_t>(GAP_STEPS_MIN + static_cast<int16_t>(nextRandom() % (GAP_STEPS_MAX - GAP_STEPS_MIN + 1)));
 }
 
+int16_t ChirpyRunnerGame::pickCloudY()
+{
+    // Below the score row; the band deepens with the sky on taller displays.
+    const uint32_t band = 10u + static_cast<uint32_t>(height - BOARD_H) / 2;
+    return static_cast<int16_t>(10 + nextRandom() % band);
+}
+
 void ChirpyRunnerGame::resetClouds()
 {
     // Spread the clouds across the sky at staggered x, at varied heights near the top.
     for (uint8_t i = 0; i < CLOUD_COUNT; i++) {
         cloud[i].xSub = static_cast<int32_t>(i * (BOARD_W / CLOUD_COUNT) + 6) * SUBPX;
-        cloud[i].y = static_cast<int16_t>(10 + nextRandom() % 10u); // 10..19 (below the score row)
+        cloud[i].y = pickCloudY();
     }
 }
 
@@ -35,7 +42,7 @@ void ChirpyRunnerGame::scrollClouds()
         cloud[i].xSub -= CLOUD_SPEED_SUB;
         if (cloud[i].xSub / SUBPX + CLOUD_W < 0) {
             cloud[i].xSub = static_cast<int32_t>(BOARD_W + nextRandom() % 24u) * SUBPX;
-            cloud[i].y = static_cast<int16_t>(10 + nextRandom() % 10u);
+            cloud[i].y = pickCloudY();
         }
     }
 }
@@ -153,8 +160,8 @@ bool ChirpyRunnerGame::step()
             continue;
         const int16_t ox = obstacleX(i);
         const int16_t oxr = ox + obst[i].w;
-        const int16_t oTop = GROUND_Y - obst[i].h;
-        if (hx < oxr && hxr > ox && hTop < GROUND_Y && hBottom > oTop) {
+        const int16_t oTop = groundY() - obst[i].h;
+        if (hx < oxr && hxr > ox && hTop < groundY() && hBottom > oTop) {
             alive = false;
             return false;
         }
@@ -185,6 +192,15 @@ bool ChirpyRunnerGame::step()
 ChirpyRunner::ChirpyRunner()
 {
     scores_.load();
+}
+
+void ChirpyRunner::start(uint32_t seed)
+{
+    // Wider displays scale the default board up; one no wider than the board gets a taller board instead.
+    OLEDDisplay *display = screen ? screen->getDisplayDevice() : nullptr;
+    if (display)
+        game.setHeight(display->getWidth() > ChirpyRunnerGame::BOARD_W ? ChirpyRunnerGame::BOARD_H : display->getHeight());
+    game.reset(seed);
 }
 
 void ChirpyRunner::handleInput(const InputEvent *event)
@@ -260,20 +276,18 @@ void ChirpyRunner::drawPlaying(OLEDDisplay *display, int16_t x, int16_t y)
     const int16_t dH = display->getHeight();
 
     // Project game-space coordinates to screen pixels using rational scale factors
-    // (scaleX = dW/BOARD_W, scaleY = dH/BOARD_H), kept in integer arithmetic.
+    // (scaleX = dW/BOARD_W, scaleY = dH/boardH()), kept in integer arithmetic.
     auto sx = [&](int16_t gx) -> int16_t {
         return static_cast<int16_t>(x + static_cast<int32_t>(gx) * dW / ChirpyRunnerGame::BOARD_W);
     };
-    auto sy = [&](int16_t gy) -> int16_t {
-        return static_cast<int16_t>(y + static_cast<int32_t>(gy) * dH / ChirpyRunnerGame::BOARD_H);
-    };
+    auto sy = [&](int16_t gy) -> int16_t { return static_cast<int16_t>(y + static_cast<int32_t>(gy) * dH / game.boardH()); };
     // Scaled dimensions: minimum 1 to avoid zero-size rects.
     auto sw = [&](int16_t gw) -> int16_t {
         const int16_t r = static_cast<int16_t>(static_cast<int32_t>(gw) * dW / ChirpyRunnerGame::BOARD_W);
         return r > 0 ? r : static_cast<int16_t>(1);
     };
     auto sh = [&](int16_t gh) -> int16_t {
-        const int16_t r = static_cast<int16_t>(static_cast<int32_t>(gh) * dH / ChirpyRunnerGame::BOARD_H);
+        const int16_t r = static_cast<int16_t>(static_cast<int32_t>(gh) * dH / game.boardH());
         return r > 0 ? r : static_cast<int16_t>(1);
     };
 
@@ -297,7 +311,7 @@ void ChirpyRunner::drawPlaying(OLEDDisplay *display, int16_t x, int16_t y)
     display->drawString(x + 2, y, buf);
 
     // Ground line.
-    const int16_t groundY = sy(ChirpyRunnerGame::GROUND_Y);
+    const int16_t groundY = sy(game.groundY());
     display->drawLine(x, groundY, x + dW - 1, groundY);
 
     // Obstacles drawn as little buildings: a solid tower with two columns of punched-out windows
@@ -331,8 +345,8 @@ void ChirpyRunner::drawPlaying(OLEDDisplay *display, int16_t x, int16_t y)
     // Chirpy sprite scaled to match the playfield's vertical ratio.
     // Anchor the sprite BOTTOM to the character's screen-space bottom: this corrects the
     // 1-2 px float caused by integer truncation in spriteScale on displays where
-    // dH / BOARD_H is not exact (e.g. T-Deck 240 / 64 = 3.75 truncates to 3).
-    const int16_t spriteScale = dH / ChirpyRunnerGame::BOARD_H;
+    // dH / boardH() is not exact (e.g. T-Deck 240 / 64 = 3.75 truncates to 3).
+    const int16_t spriteScale = dH / game.boardH();
     const int16_t cxp = sx(ChirpyRunnerGame::CHIRPY_X);
     const int16_t spriteH_px = static_cast<int16_t>(chirpy_run_height * spriteScale);
     const int16_t cyp = static_cast<int16_t>(sy(static_cast<int16_t>(game.chirpyY() + ChirpyRunnerGame::CHIRPY_H)) - spriteH_px);

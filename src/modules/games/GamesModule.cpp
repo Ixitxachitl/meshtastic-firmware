@@ -7,6 +7,7 @@
 #include "PowerFSM.h"
 #include "Snake.h"
 #include "Tetris.h"
+#include "Throttle.h"
 #include "graphics/Screen.h"
 #include "graphics/ScreenFonts.h"
 #include "main.h"
@@ -68,6 +69,25 @@ void GamesModule::goHome()
         screen->showHomeFrame();
 }
 
+bool GamesModule::interceptingKeyboardInput()
+{
+    return uiState != GAMES_IDLE && screen && screen->isGamesFrameShown();
+}
+
+bool GamesModule::isPlayingOnScreen() const
+{
+    return uiState == GAMES_PLAYING && screen && screen->isGamesFrameShown() && !screen->isOverlayBannerShowing();
+}
+
+void GamesModule::enterCrashed()
+{
+    uiState = GAMES_CRASHED;
+    crashedAtMs = millis();
+    noteActivity();
+    setIntervalFromNow(0);
+    requestRedraw();
+}
+
 void GamesModule::enterGameOver()
 {
     lastScore = active ? active->score() : 0;
@@ -126,9 +146,9 @@ void GamesModule::announceHighScore(const char *initials, uint32_t score)
     p->want_ack = false;
     // One shared message for every game, with the game's name spliced in. ASCII only -- avoids tofu
     // if a receiving node's font lacks a glyph.
-    p->decoded.payload.size = static_cast<pb_size_t>(snprintf(
-        reinterpret_cast<char *>(p->decoded.payload.bytes), sizeof(p->decoded.payload.bytes),
-        GAMES_HIGH_SCORE_STRING, active->name(), static_cast<unsigned long>(score), initials));
+    p->decoded.payload.size =
+        static_cast<pb_size_t>(snprintf(reinterpret_cast<char *>(p->decoded.payload.bytes), sizeof(p->decoded.payload.bytes),
+                                        GAMES_HIGH_SCORE_STRING, active->name(), static_cast<unsigned long>(score), initials));
     service->sendToMesh(p);
     LOG_INFO("Games: announced new %s high score %lu", active->name(), static_cast<unsigned long>(score));
 #else
@@ -171,10 +191,9 @@ int32_t GamesModule::runOnce()
 {
     const uint32_t now = millis();
 
-    // Whether the games UI is actually in front of the player: a game is active (which forces the
-    // games frame), or the attract screen is the current frame. When it is, an idle stretch bounces
+    // Whether the games UI is actually in front of the player. When it is, an idle stretch bounces
     // back to the home frame so a walked-away device reads as a Meshtastic node.
-    const bool gamesVisible = (uiState != GAMES_IDLE) || (screen && screen->isGamesFrameShown());
+    const bool gamesVisible = screen && screen->isGamesFrameShown();
     if (gamesVisible) {
         if (screen && screen->isOverlayBannerShowing()) {
             // A picker or banner is up (e.g. high-score initials entry, which our handleInputEvent
@@ -190,10 +209,27 @@ int32_t GamesModule::runOnce()
         lastActivityMs = now;
     }
 
-    if (uiState == GAMES_PLAYING && active) {
-        if (!active->tick()) {
+    // A banner or another frame has taken the input, so the player can't steer: don't play on.
+    if (uiState == GAMES_PLAYING && !isPlayingOnScreen()) {
+        uiState = GAMES_PAUSED;
+        if (active)
+            active->onPause();
+        requestRedraw();
+    }
+
+    if (uiState == GAMES_CRASHED) {
+        if (Throttle::hasElapsed(crashedAtMs, CRASH_HOLD_MS)) {
             enterGameOver();
             return disable();
+        }
+        requestRedraw();
+        return 75; // twice per blink phase
+    }
+
+    if (uiState == GAMES_PLAYING && active) {
+        if (!active->tick()) {
+            enterCrashed();
+            return 0;
         }
 
         // Keep the display awake through long runs that generate no key presses.
@@ -283,7 +319,7 @@ int GamesModule::handleInputEvent(const InputEvent *event)
         } else if (active) {
             active->handleInput(event);
             if (!active->isPlaying()) {
-                enterGameOver();
+                enterCrashed();
                 return 1;
             }
             requestRedraw();
@@ -300,6 +336,9 @@ int GamesModule::handleInputEvent(const InputEvent *event)
             requestRedraw();
         }
         return 1;
+
+    case GAMES_CRASHED:
+        return 1; // swallow the presses the player was still making
 
     case GAMES_GAMEOVER:
         if (ev == INPUT_BROKER_SELECT) {
@@ -400,6 +439,7 @@ void GamesModule::drawFrame(OLEDDisplay *display, OLEDDisplayUiState * /*state*/
         break;
 
     case GAMES_PLAYING:
+    case GAMES_CRASHED:
         if (active)
             active->drawPlaying(display, x, y);
         break;

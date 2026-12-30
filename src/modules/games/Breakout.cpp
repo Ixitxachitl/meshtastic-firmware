@@ -28,7 +28,7 @@ void BreakoutGame::serveBall()
     // Park the ball on the paddle, aimed upward at a slight angle whose side is chosen randomly so
     // successive serves are not identical. The paddle stays where the player left it.
     ballPxX = static_cast<int32_t>(BOARD_W / 2) * SUBPX;
-    ballPxY = static_cast<int32_t>(PADDLE_Y - 2) * SUBPX;
+    ballPxY = static_cast<int32_t>(paddleY() - 2) * SUBPX;
     ballVx = (nextRandom() & 1u) ? 14 : -14;
     ballVy = -BALL_VY;
     ballDocked = true; // wait for the player to fire before the ball moves
@@ -91,7 +91,7 @@ bool BreakoutGame::step()
     // no physics, collisions or life losses happen until the player fires it.
     if (ballDocked) {
         ballPxX = static_cast<int32_t>(paddleLeft + PADDLE_W / 2) * SUBPX;
-        ballPxY = static_cast<int32_t>(PADDLE_Y - 2) * SUBPX;
+        ballPxY = static_cast<int32_t>(paddleY() - 2) * SUBPX;
         return true;
     }
 
@@ -121,8 +121,8 @@ bool BreakoutGame::step()
     }
 
     // Bricks: at most one brick per step (single, blocky reflection off the bottom/top face).
-    if (py >= brickTopY && py < brickTopY + BRICK_ROWS * BRICK_H) {
-        const int r = (py - brickTopY) / BRICK_H;
+    if (py >= brickTopY && py < brickTopY + BRICK_ROWS * brickH()) {
+        const int r = (py - brickTopY) / brickH();
         const int c = px / BRICK_W;
         if (r >= 0 && r < BRICK_ROWS && c >= 0 && c < BRICK_COLS && bricks[r][c]) {
             bricks[r][c] = 0;
@@ -137,9 +137,9 @@ bool BreakoutGame::step()
     }
 
     // Paddle: bounce up and steer horizontally based on where the ball struck.
-    if (ballVy > 0 && py >= PADDLE_Y - 1 && py <= PADDLE_Y + PADDLE_H) {
+    if (ballVy > 0 && py >= paddleY() - 1 && py <= paddleY() + PADDLE_H) {
         if (px >= paddleLeft && px < paddleLeft + PADDLE_W) {
-            ballPxY = static_cast<int32_t>(PADDLE_Y - 1) * SUBPX;
+            ballPxY = static_cast<int32_t>(paddleY() - 1) * SUBPX;
             ballVy = -BALL_VY;
             // Six zones across the paddle map to increasing outward angles; no zone is vertical.
             static const int16_t vxByZone[6] = {-24, -14, -4, 4, 14, 24};
@@ -153,7 +153,7 @@ bool BreakoutGame::step()
     }
 
     // Ball lost past the bottom edge.
-    if (py >= BOARD_H) {
+    if (py >= height) {
         if (livesLeft > 0)
             livesLeft--;
         if (livesLeft == 0) {
@@ -223,6 +223,26 @@ static uint16_t brickRowColor(uint8_t row)
 Breakout::Breakout()
 {
     scores_.load();
+}
+
+// Height of the score bar above the playfield. On small displays (OLED) reserve no vertical space for it -
+// score overlays the game and the full height is used.  On larger displays a fixed 16-px bar avoids squish.
+static int16_t scoreBarH(int16_t displayH)
+{
+    return displayH < 100 ? 0 : 16;
+}
+
+void Breakout::start(uint32_t seed)
+{
+    // Wider displays scale the default board up; one no wider than the board gets a taller board instead.
+    OLEDDisplay *display = screen ? screen->getDisplayDevice() : nullptr;
+    if (display) {
+        const int16_t dH = display->getHeight();
+        game.setHeight(display->getWidth() > BreakoutGame::BOARD_W ? BreakoutGame::BOARD_H
+                                                                   : static_cast<int16_t>(dH - scoreBarH(dH)));
+    }
+    game.reset(seed);
+    paddleVel = 0; // a latched direction must not carry into the next game
 }
 
 int32_t Breakout::tickIntervalMs() const
@@ -372,8 +392,7 @@ void Breakout::handleInput(const InputEvent *event)
 {
     const input_broker_event ev = event->inputEvent;
     // Serve: B (CANCEL/BACK, forwarded here via wantsBackButton) or A (SELECT) fires a docked ball.
-    if (ev == INPUT_BROKER_CANCEL || ev == INPUT_BROKER_BACK || ev == INPUT_BROKER_SELECT ||
-        ev == INPUT_BROKER_SELECT_LONG) {
+    if (ev == INPUT_BROKER_CANCEL || ev == INPUT_BROKER_BACK || ev == INPUT_BROKER_SELECT || ev == INPUT_BROKER_SELECT_LONG) {
         game.launchBall();
         return;
     }
@@ -492,33 +511,31 @@ void Breakout::drawPlaying(OLEDDisplay *display, int16_t x, int16_t y)
 
     const int16_t dW = display->getWidth();
     const int16_t dH = display->getHeight();
-    // On small displays (OLED) reserve no vertical space for the score bar - score overlays the
-    // game and the full height is used.  On larger displays a fixed 16-px bar avoids squish.
-    const int16_t SCORE_BAR_H = dH < 100 ? static_cast<int16_t>(0) : static_cast<int16_t>(16);
+    const int16_t SCORE_BAR_H = scoreBarH(dH);
     const int16_t gameH = static_cast<int16_t>(dH - SCORE_BAR_H);
     // Ball bounces off the physical top of the screen (passes through any score overlay).
-    game.setTopWall(SCORE_BAR_H > 0 ? static_cast<int16_t>(-static_cast<int32_t>(SCORE_BAR_H) * BreakoutGame::BOARD_H / gameH)
+    game.setTopWall(SCORE_BAR_H > 0 ? static_cast<int16_t>(-static_cast<int32_t>(SCORE_BAR_H) * game.boardH() / gameH)
                                     : static_cast<int16_t>(0));
     // Bricks: ~3-px gap below score bar on large displays; clear the 13-px font on OLED overlay.
     {
         const int16_t gap = SCORE_BAR_H > 0 ? static_cast<int16_t>(3) : static_cast<int16_t>(14);
-        const int16_t bt = static_cast<int16_t>(gap * BreakoutGame::BOARD_H / gameH);
+        const int16_t bt = static_cast<int16_t>(gap * game.boardH() / gameH);
         game.setBrickTop(bt > BreakoutGame::BRICK_TOP ? bt : BreakoutGame::BRICK_TOP);
     }
 
-    // Project game-space coordinates (BOARD_W x BOARD_H) to screen pixels.
+    // Project game-space coordinates (BOARD_W x boardH()) to screen pixels.
     auto sx = [&](int16_t gx) -> int16_t {
         return static_cast<int16_t>(x + static_cast<int32_t>(gx) * dW / BreakoutGame::BOARD_W);
     };
     auto sy = [&](int16_t gy) -> int16_t {
-        return static_cast<int16_t>(y + SCORE_BAR_H + static_cast<int32_t>(gy) * gameH / BreakoutGame::BOARD_H);
+        return static_cast<int16_t>(y + SCORE_BAR_H + static_cast<int32_t>(gy) * gameH / game.boardH());
     };
     auto sw = [&](int16_t gw) -> int16_t {
         const int16_t r = static_cast<int16_t>(static_cast<int32_t>(gw) * dW / BreakoutGame::BOARD_W);
         return r > 0 ? r : static_cast<int16_t>(1);
     };
     auto sh = [&](int16_t gh) -> int16_t {
-        const int16_t r = static_cast<int16_t>(static_cast<int32_t>(gh) * gameH / BreakoutGame::BOARD_H);
+        const int16_t r = static_cast<int16_t>(static_cast<int32_t>(gh) * gameH / game.boardH());
         return r > 0 ? r : static_cast<int16_t>(1);
     };
 
@@ -534,11 +551,11 @@ void Breakout::drawPlaying(OLEDDisplay *display, int16_t x, int16_t y)
     for (uint8_t r = 0; r < BreakoutGame::BRICK_ROWS; r++)
         for (uint8_t c = 0; c < BreakoutGame::BRICK_COLS; c++)
             if (game.brickAt(r, c))
-                display->fillRect(sx(c * BreakoutGame::BRICK_W), sy(game.getBrickTop() + r * BreakoutGame::BRICK_H),
-                                  sw(BreakoutGame::BRICK_W - 1), sh(BreakoutGame::BRICK_H - 1));
+                display->fillRect(sx(c * BreakoutGame::BRICK_W), sy(game.getBrickTop() + r * game.brickH()),
+                                  sw(BreakoutGame::BRICK_W - 1), sh(game.brickH() - 1));
 
     // Paddle.
-    display->fillRect(sx(game.paddleX()), sy(BreakoutGame::PADDLE_Y), sw(BreakoutGame::PADDLE_W), sh(BreakoutGame::PADDLE_H));
+    display->fillRect(sx(game.paddleX()), sy(game.paddleY()), sw(BreakoutGame::PADDLE_W), sh(BreakoutGame::PADDLE_H));
 
     // Ball: square, sized to the shorter screen-space dimension of 2 game pixels.
     const int16_t _bmn = sw(2) < sh(2) ? sw(2) : sh(2);
@@ -547,22 +564,22 @@ void Breakout::drawPlaying(OLEDDisplay *display, int16_t x, int16_t y)
     const int16_t ballSx =
         static_cast<int16_t>(x + game.ballSubX() * dW / (static_cast<int32_t>(BreakoutGame::BOARD_W) * BreakoutGame::SUBPX));
     const int16_t ballSy = static_cast<int16_t>(
-        y + SCORE_BAR_H + game.ballSubY() * gameH / (static_cast<int32_t>(BreakoutGame::BOARD_H) * BreakoutGame::SUBPX));
+        y + SCORE_BAR_H + game.ballSubY() * gameH / (static_cast<int32_t>(game.boardH()) * BreakoutGame::SUBPX));
     display->fillRect(ballSx, ballSy, ballPx, ballPx);
 
     // Waiting to serve: prompt the player (the ball rides the paddle until then).
     if (game.isBallDocked()) {
         display->setTextAlignment(TEXT_ALIGN_CENTER);
-        display->drawString(x + display->getWidth() / 2, y + BreakoutGame::PADDLE_Y - FONT_HEIGHT_SMALL - 4, "B TO SERVE");
+        display->drawString(x + dW / 2, sy(game.paddleY()) - FONT_HEIGHT_SMALL - 4, "B TO SERVE");
     }
 
 #if GRAPHICS_TFT_COLORING_ENABLED
     // Colour the wall by row, plus a blue paddle and white ball.
     const uint16_t bg = graphics::getThemeBodyBg();
     for (uint8_t r = 0; r < BreakoutGame::BRICK_ROWS; r++)
-        graphics::registerTFTColorRegionDirect(x, sy(game.getBrickTop() + r * BreakoutGame::BRICK_H), dW,
-                                               sh(BreakoutGame::BRICK_H - 1), brickRowColor(r), bg);
-    graphics::registerTFTColorRegionDirect(sx(game.paddleX()), sy(BreakoutGame::PADDLE_Y), sw(BreakoutGame::PADDLE_W),
+        graphics::registerTFTColorRegionDirect(x, sy(game.getBrickTop() + r * game.brickH()), dW, sh(game.brickH() - 1),
+                                               brickRowColor(r), bg);
+    graphics::registerTFTColorRegionDirect(sx(game.paddleX()), sy(game.paddleY()), sw(BreakoutGame::PADDLE_W),
                                            sh(BreakoutGame::PADDLE_H), graphics::TFTPalette::Blue, bg);
     graphics::registerTFTColorRegionDirect(ballSx, ballSy, ballPx, ballPx, graphics::TFTPalette::White, bg);
 #endif

@@ -1,10 +1,10 @@
 #pragma once
 
+#include "../TetrisGame.h"
 #include "configuration.h"
 
 #if HAS_SCREEN && BASEUI_HAS_GAMES
 
-#include "../TetrisGame.h"
 #include "Game.h"
 #include "GamesModule.h"
 #include "HighScoreTable.h"

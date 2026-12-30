@@ -11,14 +11,15 @@
  *
  * Board coordinate system: col=0 is leftmost, row=0 is top (gravity goes toward higher rows).
  * board[row][col] holds 0 (empty) or 1..7 (locked piece colour index).
- * No dynamic allocation: total struct size is ~260 bytes.
+ * No dynamic allocation: total struct size is ~300 bytes.
  */
 class TetrisGame
 {
   public:
     static constexpr uint8_t BOARD_COLS = 10;
-    static constexpr uint8_t BOARD_ROWS = 16; // 16×4 px = 64 px - fills a standard 64px OLED
-    static constexpr uint8_t PIECE_TYPES = 7; // I O T S Z J L
+    static constexpr uint8_t BOARD_ROWS = 16;     // default and minimum: 16×4 px fills a 64px OLED
+    static constexpr uint8_t MAX_BOARD_ROWS = 20; // the standard well, where the display has room
+    static constexpr uint8_t PIECE_TYPES = 7;     // I O T S Z J L
 
     struct Piece {
         int8_t col;   // left column of the 4×4 bounding box (may be negative during spawn)
@@ -28,10 +29,14 @@ class TetrisGame
     };
 
     // board[row][col]: 0 = empty, 1..7 = locked piece colour
-    uint8_t board[BOARD_ROWS][BOARD_COLS];
+    uint8_t board[MAX_BOARD_ROWS][BOARD_COLS];
 
     /** Start (or restart) the game. seed drives the xorshift32 RNG. */
     void reset(uint32_t seed);
+
+    /// Board height for the next reset(), clamped to BOARD_ROWS..MAX_BOARD_ROWS. Call only before reset().
+    void setRows(int16_t rows);
+    uint8_t rows() const { return boardRows; }
 
     /** Shift the current piece left one column. Returns true if it moved. */
     bool moveLeft();
@@ -105,6 +110,7 @@ class TetrisGame
     static bool pieceCell(uint8_t type, uint8_t rot, uint8_t pr, uint8_t pc);
 
   private:
+    uint8_t boardRows = BOARD_ROWS;
     Piece cur = {};
     Piece nxt = {};
     uint8_t heldType = 255; // 255 = no piece held

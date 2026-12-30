@@ -69,7 +69,7 @@ bool TetrisGame::canPlace(const Piece &p) const
             const int16_t bc = static_cast<int16_t>(p.col) + pc;
             if (br < 0)
                 continue; // above the board - allowed during spawn
-            if (br >= BOARD_ROWS || bc < 0 || bc >= BOARD_COLS)
+            if (br >= boardRows || bc < 0 || bc >= BOARD_COLS)
                 return false;
             if (board[br][bc] != 0)
                 return false;
@@ -86,7 +86,7 @@ void TetrisGame::lockPiece()
                 continue;
             const int16_t br = static_cast<int16_t>(cur.row) + pr;
             const int16_t bc = static_cast<int16_t>(cur.col) + pc;
-            if (br >= 0 && br < BOARD_ROWS && bc >= 0 && bc < BOARD_COLS)
+            if (br >= 0 && br < boardRows && bc >= 0 && bc < BOARD_COLS)
                 board[br][bc] = static_cast<uint8_t>(cur.type + 1); // colour 1..7
         }
     }
@@ -95,7 +95,7 @@ void TetrisGame::lockPiece()
 int TetrisGame::clearLines()
 {
     int cleared = 0;
-    for (int r = BOARD_ROWS - 1; r >= 0;) {
+    for (int r = boardRows - 1; r >= 0;) {
         bool full = true;
         for (int c = 0; c < BOARD_COLS && full; c++) {
             if (board[r][c] == 0)
@@ -145,6 +145,11 @@ void TetrisGame::advanceNext()
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
+
+void TetrisGame::setRows(int16_t rows)
+{
+    boardRows = rows < BOARD_ROWS ? BOARD_ROWS : (rows > MAX_BOARD_ROWS ? MAX_BOARD_ROWS : static_cast<uint8_t>(rows));
+}
 
 void TetrisGame::reset(uint32_t seed)
 {

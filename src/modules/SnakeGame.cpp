@@ -13,6 +13,11 @@ void SnakeGame::configure(uint8_t w, uint8_t h)
     h_ = h > 0 ? h : 1;
 }
 
+void SnakeGame::setRows(int16_t rows)
+{
+    configure(GRID_W, rows < GRID_H ? GRID_H : (rows > MAX_GRID_H ? MAX_GRID_H : static_cast<uint8_t>(rows)));
+}
+
 void SnakeGame::reset(uint32_t seed)
 {
     memset(occ, 0, sizeof(occ));
@@ -27,7 +32,7 @@ void SnakeGame::reset(uint32_t seed)
     const uint8_t cx = w_ / 2;
     const uint8_t cy = h_ / 2;
     dir = DIR_RIGHT;
-    pendingDir = DIR_RIGHT;
+    turnCount = 0;
     tailIdx = 0;
     for (uint8_t i = 0; i < START_LEN; i++) {
         const uint8_t x = static_cast<uint8_t>(cx - (START_LEN - 1) + i);
@@ -48,9 +53,19 @@ bool SnakeGame::isReverse(Direction a, Direction b)
 
 bool SnakeGame::setDirection(Direction d)
 {
-    if (isReverse(dir, d))
+    const Direction last = turnCount ? turns[turnCount - 1] : dir;
+    if (d == last)
+        return true; // already heading there (e.g. a held key repeating)
+    if (isReverse(last, d)) {
+        if (turnCount == 0)
+            return false;
+        // d is perpendicular to the heading before the turn it replaces, so it can't be a reversal
+        turns[turnCount - 1] = d;
+        return true;
+    }
+    if (turnCount == MAX_TURNS)
         return false;
-    pendingDir = d;
+    turns[turnCount++] = d;
     return true;
 }
 
@@ -60,7 +75,8 @@ void SnakeGame::turn(bool clockwise)
     // clockwise cycle the player sees is UP -> RIGHT -> DOWN -> LEFT.
     static constexpr Direction CW[4] = {DIR_RIGHT, DIR_LEFT, DIR_UP, DIR_DOWN};
     static constexpr Direction CCW[4] = {DIR_LEFT, DIR_RIGHT, DIR_DOWN, DIR_UP};
-    setDirection(clockwise ? CW[dir] : CCW[dir]);
+    const Direction last = turnCount ? turns[turnCount - 1] : dir;
+    setDirection(clockwise ? CW[last] : CCW[last]);
 }
 
 uint32_t SnakeGame::nextRandom()
@@ -97,7 +113,11 @@ bool SnakeGame::step()
     if (!alive)
         return false;
 
-    dir = pendingDir; // commit the latched heading
+    if (turnCount) { // commit one queued turn
+        dir = turns[0];
+        turns[0] = turns[1];
+        turnCount--;
+    }
 
     const Cell h = body[headIdx];
     int16_t nx = h.x;

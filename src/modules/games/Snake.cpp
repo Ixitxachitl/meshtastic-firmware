@@ -5,6 +5,7 @@
 #include "GameUtils.h"
 #include "MeshService.h"
 #include "NodeDB.h"
+#include "graphics/Screen.h"
 #include "graphics/ScreenFonts.h"
 #include "graphics/TFTColorRegions.h"
 #include "graphics/TFTPalette.h"
@@ -15,10 +16,30 @@
 #include <pb_encode.h>
 
 static constexpr int16_t SNAKE_SCORE_H = 19;
+static constexpr int16_t BORDER = 2; // walls: a 1 px line, then a 1 px gap so the snake doesn't merge with it
+
+// Cell size scales with the display height, minimum 4 px.
+static int16_t cellSize(int16_t displayH)
+{
+    return displayH / 20 > 4 ? static_cast<int16_t>(displayH / 20) : static_cast<int16_t>(4);
+}
+
+// Score bar shrinks on small OLED displays so the play area fills the screen.
+static int16_t scoreBarH(int16_t displayH)
+{
+    return displayH / 4 < SNAKE_SCORE_H ? static_cast<int16_t>(displayH / 4) : SNAKE_SCORE_H;
+}
 
 Snake::Snake()
 {
     scores_.load();
+}
+
+void Snake::start(uint32_t seed)
+{
+    if (screen && screen->getDisplayDevice())
+        setupGrid(screen->getDisplayDevice());
+    game.reset(seed);
 }
 
 int32_t Snake::tickIntervalMs() const
@@ -62,19 +83,15 @@ void Snake::handleInput(const InputEvent *event)
 
 void Snake::setupGrid(OLEDDisplay *display)
 {
-    const int16_t dW = display->getWidth();
     const int16_t dH = display->getHeight();
-    // Choose a cell size that scales with the display height, minimum 4 px.
-    const int16_t cellPx = dH / 20 > 3 ? static_cast<int16_t>(dH / 20) : 4;
-    const int16_t scoreH = dH / 4 < SNAKE_SCORE_H ? static_cast<int16_t>(dH / 4) : SNAKE_SCORE_H;
-    const uint8_t gW = static_cast<uint8_t>(dW / cellPx);
-    const uint8_t gH = static_cast<uint8_t>((dH - scoreH) / cellPx);
+    const int16_t cellPx = cellSize(dH);
+    const uint8_t gW = static_cast<uint8_t>((display->getWidth() - 2 * BORDER) / cellPx);
+    const uint8_t gH = static_cast<uint8_t>((dH - scoreBarH(dH) - 2 * BORDER) / cellPx);
     game.configure(gW > 0 ? gW : 1, gH > 0 ? gH : 1);
 }
 
 void Snake::drawAttract(OLEDDisplay *display, int16_t x, int16_t y)
 {
-    setupGrid(display); // prime grid dims so start(seed) -> reset() uses the right board size
     display->setColor(WHITE);
     const int16_t w = display->getWidth();
     const int16_t dH = display->getHeight();
@@ -112,14 +129,6 @@ void Snake::drawPlaying(OLEDDisplay *display, int16_t x, int16_t y)
     const int16_t dW = display->getWidth();
     const int16_t dH = display->getHeight();
 
-    // Score bar shrinks on small OLED displays so the play area fills the screen.
-    const int16_t scoreH = dH / 4 < SNAKE_SCORE_H ? static_cast<int16_t>(dH / 4) : SNAKE_SCORE_H;
-    // Cell size is derived from the configured grid (set by setupGrid in drawAttract).
-    const int16_t cellPx = static_cast<int16_t>(dW / game.gridW());
-    const int16_t boardW = static_cast<int16_t>(game.gridW() * cellPx);
-    const int16_t ox = x + (dW - boardW) / 2;
-    const int16_t oy = y + scoreH;
-
     display->setTextAlignment(TEXT_ALIGN_LEFT);
     snprintf(buf, sizeof(buf), "Score %lu", static_cast<unsigned long>(game.score()));
     display->drawString(x + 2, y + 2, buf);
@@ -128,9 +137,19 @@ void Snake::drawPlaying(OLEDDisplay *display, int16_t x, int16_t y)
         snprintf(buf, sizeof(buf), "Hi %lu", static_cast<unsigned long>(scores_.scoreAt(0)));
         display->drawString(x + dW - 2, y + 2, buf);
     }
-    display->drawLine(x, y + scoreH - 1, x + dW - 1, y + scoreH - 1);
 
-    for (uint16_t i = 0; i < game.length(); i++) {
+    // Board is bottom-aligned; centre it horizontally.
+    const int16_t cellPx = cellSize(dH);
+    const int16_t boardW = static_cast<int16_t>(game.gridW() * cellPx);
+    const int16_t boardH = static_cast<int16_t>(game.gridH() * cellPx);
+    const int16_t ox = x + (dW - boardW) / 2;
+    const int16_t oy = y + dH - boardH - BORDER;
+    display->drawRect(ox - BORDER, oy - BORDER, boardW + 2 * BORDER, boardH + 2 * BORDER); // the walls
+
+    // After a crash the host keeps drawing the final board: blink the head to show where it ended.
+    const bool hideHead = !game.isPlaying() && (millis() / 150) % 2;
+    const uint16_t drawLen = game.length() - (hideHead ? 1 : 0);
+    for (uint16_t i = 0; i < drawLen; i++) {
         SnakeGame::Cell c = game.bodyAt(i);
         display->fillRect(ox + c.x * cellPx, oy + c.y * cellPx, cellPx, cellPx);
     }

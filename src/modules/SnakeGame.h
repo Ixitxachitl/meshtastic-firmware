@@ -10,20 +10,21 @@
  * Deliberately free of Arduino / Screen / heap dependencies so it can be unit-tested natively
  * (see test/test_snake) and reused by SnakeModule without pulling in the display stack.
  *
- * The board is a fixed GRID_W x GRID_H grid of cells. The snake body lives in a ring buffer
- * sized to the whole board, plus an occupancy bitmap for O(1) collision and food-placement
- * checks. No dynamic allocation: total state is ~1 KB and statically sized.
+ * The board is gridW() x gridH() cells. The snake body lives in a ring buffer sized to the largest
+ * board, plus an occupancy bitmap for O(1) collision and food-placement checks. No dynamic
+ * allocation: total state is ~2.5 KB and statically sized.
  */
 class SnakeGame
 {
   public:
-    // Playfield dimensions in cells - default chosen for OLED (128×64 with a 16 px score bar).
+    // Playfield dimensions in cells - default chosen so that at 4 px a cell the board and its border
+    // exactly fill a 128×64 OLED below a 16 px score bar.
     // Call configure(w, h) before reset() to use a different grid size (e.g. to fill a larger
     // TFT display). MAX_CELLS sizes the static arrays; no heap allocation.
-    static constexpr uint8_t GRID_W = 32;
-    static constexpr uint8_t GRID_H = 12;
-    static constexpr uint16_t CELL_COUNT = static_cast<uint16_t>(GRID_W) * GRID_H; // 384
-    static constexpr uint16_t MAX_CELLS = 48 * 24;                                 // 1152 - ceiling for any supported display
+    static constexpr uint8_t GRID_W = 31;
+    static constexpr uint8_t GRID_H = 11;
+    static constexpr uint8_t MAX_GRID_H = 27;      // tallest setRows() board
+    static constexpr uint16_t MAX_CELLS = 48 * 24; // 1152 - ceiling for any supported display
 
     // Initial snake length at the start of a game.
     static constexpr uint8_t START_LEN = 3;
@@ -32,6 +33,10 @@ class SnakeGame
     void configure(uint8_t w, uint8_t h);
     uint8_t gridW() const { return w_; }
     uint8_t gridH() const { return h_; }
+
+    /// Default-width board of the given height, clamped to GRID_H..MAX_GRID_H. Call only before reset().
+    void setRows(int16_t rows);
+    uint8_t rows() const { return h_; }
 
     enum Direction : uint8_t { DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT };
 
@@ -47,22 +52,17 @@ class SnakeGame
     void reset(uint32_t seed);
 
     /**
-     * Latch a new heading to be applied on the next step(). A 180-degree reversal of the
-     * currently-committed direction is rejected (returns false) because it would immediately
-     * run the head into the neck. Comparing against the committed direction (not the pending
-     * one) means multiple key presses within a single tick can't chain into a reversal.
+     * Queue a heading. Each step() commits one, so a quick U-turn (two presses inside one tick)
+     * takes both turns. A 180 of the last queued heading replaces it when that is legal, so a
+     * mispress can be corrected. Returns false if ignored: a reversal into the neck, or a full queue.
      */
     bool setDirection(Direction d);
 
     /**
      * Steer relative to the current heading: a quarter turn clockwise, or counter-clockwise.
      * Clockwise is what the player sees on screen (UP -> RIGHT -> DOWN -> LEFT), remembering that
-     * y grows downward. A quarter turn from the committed heading can never be a reversal, so
-     * unlike setDirection() this always takes.
-     *
-     * Turning from the committed direction rather than the pending one is deliberate, and matches
-     * setDirection()'s reasoning: two presses inside one tick then settle on a single quarter
-     * turn instead of chaining into the 180 that would run the head into the neck.
+     * y grows downward. Relative to the last queued heading, so two presses inside one tick make
+     * a U-turn over two steps.
      */
     void turn(bool clockwise);
 
@@ -110,7 +110,9 @@ class SnakeGame
 
     Cell foodCell = {0, 0};
     Direction dir = DIR_RIGHT;
-    Direction pendingDir = DIR_RIGHT;
+    static constexpr uint8_t MAX_TURNS = 2;
+    Direction turns[MAX_TURNS] = {DIR_RIGHT, DIR_RIGHT}; // queued headings, oldest first
+    uint8_t turnCount = 0;
     uint32_t points = 0;
     uint32_t rng = 1;
     bool alive = false;

@@ -54,7 +54,7 @@ class Game
     //     to ignore the joystick's own D-pad repeats without also ignoring the keyboard.
     // A game that only cares about the action just reads event->inputEvent.
     virtual void handleInput(const InputEvent *event) = 0;
-    // Called when BACK pauses the game, so input state latched by handleInput() doesn't resume with it.
+    // Called when the game is paused, so input state latched by handleInput() doesn't resume with it.
     virtual void onPause() {}
 
     // While true, the host forwards BACK/CANCEL to handleInput() instead of using it to pause. Lets
